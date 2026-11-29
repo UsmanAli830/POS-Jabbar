@@ -29,11 +29,13 @@ model Company {
   createdAt             DateTime                @default(now())
   products              Product[]
   productRecs           ProductRec[]
+  brands                Brand[]
   employees             EmployeeRec[]
   licenses              SoftwareLicense[]
   customerRecs          CustomerRec[]
   sellerRecs            SellerRec[]
   saleMains             SaleMain[]
+  estimates             Estimate[]
   spotSaleMains         SpotSaleMain[]
   manualSaleRtnMains    ManualSaleRtnMain[]
   purMains              PurMain[]
@@ -586,8 +588,9 @@ model ActiveType {
 
 model ProductRec {
   id          Int     @id @default(autoincrement())
-  productCode String? @unique
-  barCode     String? @unique
+  // Unique per store (see @@unique below), not across the whole database.
+  productCode String?
+  barCode     String?
   productName String
 
   pcsPerCarton       Int     @default(1)
@@ -624,11 +627,31 @@ model ProductRec {
   activeTypeId Int?
   activeType   ActiveType? @relation(fields: [activeTypeId], references: [id])
 
+  // Manufacturer brand (e.g. Master, Sonex). NOT the store: that is companyId.
+  brandId Int?
+  brand   Brand? @relation(fields: [brandId], references: [id], onDelete: SetNull)
+
   purDtls           PurDtl[]
   saleInvDtls       SaleInvDtl[]
   spotSaleDtls      SpotSaleDtl[]
   manualSaleRtnDtls ManualSaleRtnDtl[]
   PurRtnDtl         PurRtnDtl[]
+
+  @@unique([companyId, productCode])
+  @@unique([companyId, barCode])
+}
+
+// Product brands, owned by one store. Previously brands were stored as rows
+// in Company (the store/tenant table), so adding a brand created a new store
+// and products saved under it vanished from the real store.
+model Brand {
+  id        Int          @id @default(autoincrement())
+  name      String
+  companyId Int?
+  company   Company?     @relation(fields: [companyId], references: [id])
+  products  ProductRec[]
+
+  @@unique([companyId, name])
 }
 
 model Zone {
@@ -697,6 +720,7 @@ model CustomerRec {
   vanRec   VanRec? @relation(fields: [vanRecId], references: [id])
 
   saleMains          SaleMain[]
+  estimates          Estimate[]
   spotSaleMains      SpotSaleMain[]
   manualSaleRtnMains ManualSaleRtnMain[]
   settlementMains    SettlementMain[]
@@ -1222,4 +1246,53 @@ model SoftwareLicense {
   expiresAt DateTime
   isLocked  Boolean  @default(false)
   updatedAt DateTime @default(now()) @updatedAt
+}
+
+// Estimates / Quotations: a priced quote for a customer. Saving one never
+// touches stock, ledgers or the invoice sequence. Item names and rates are
+// snapshotted so a printed quote stays stable if product prices change later.
+model Estimate {
+  id              Int            @id @default(autoincrement())
+  estimateNumber  Int
+  date            DateTime       @default(now())
+  validUntil      DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @default(now()) @updatedAt
+  customerRecId   Int?
+  customerRec     CustomerRec?   @relation(fields: [customerRecId], references: [id])
+  customerName    String?
+  preparedById    Int?
+  preparedByName  String?
+  grossAmount     Float          @default(0)
+  discountAmount  Float          @default(0)
+  deliveryCharges Float          @default(0)
+  labourCharges   Float          @default(0)
+  miscCharges     Float          @default(0)
+  totalAmount     Float          @default(0)
+  remarks         String?
+  status          String         @default("OPEN") // 'OPEN', 'CONVERTED', 'CANCELLED'
+  convertedSaleId Int?
+  convertedAt     DateTime?
+  details         EstimateItem[]
+  companyId       Int?
+  company         Company?       @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, estimateNumber])
+}
+
+model EstimateItem {
+  id             Int      @id @default(autoincrement())
+  estimateId     Int
+  estimate       Estimate @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+  productRecId   Int
+  productCode    String?
+  productName    String
+  unitType       String   @default("PIECE")
+  qty            Float
+  rate           Float
+  discPercent    Float    @default(0)
+  cashDiscount   Float    @default(0)
+  discountOrder  String?
+  grossAmount    Float    @default(0)
+  netAmount      Float    @default(0)
 }

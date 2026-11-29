@@ -17,7 +17,9 @@ const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, type, data
   if (!isOpen) return null;
 
   const invNum = data.invoiceNumber || data.purchaseInvoiceNumber || data.id || 'Receipt';
-  const filename = `${invNum.toString().startsWith('INV') ? invNum : `INV-${invNum}`}-Receipt.pdf`;
+  const filename = type === 'estimate'
+    ? `${invNum}-Estimate.pdf`
+    : `${invNum.toString().startsWith('INV') ? invNum : `INV-${invNum}`}-Receipt.pdf`;
 
   return (
     <div
@@ -44,9 +46,9 @@ const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, type, data
           background: '#f8fafc',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '18px' }}>🎉</span>
+            <span style={{ fontSize: '18px' }}>{type === 'estimate' ? '📝' : '🎉'}</span>
             <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-              Transaction Receipt — {data.invoiceNumber || data.purchaseInvoiceNumber || 'Completed'}
+              {type === 'estimate' ? 'Estimate' : 'Transaction Receipt'} — {data.invoiceNumber || data.purchaseInvoiceNumber || 'Completed'}
             </h3>
           </div>
 

@@ -32,6 +32,7 @@ import permissionsRouter from './routes/permissions';
 import superAdminRouter from './routes/superAdmin';
 import licenseRouter from './routes/license';
 import backupRouter from './routes/backup';
+import estimatesRouter from './routes/estimates';
 import { checkLicense } from './middleware/license';
 import { getTenantFilter, authenticate } from './middleware/auth';
 import bcrypt from 'bcryptjs';
@@ -112,6 +113,7 @@ app.use('/api/ledger', ledgerRouter);
 app.use('/api/dues', duesRouter);
 app.use('/api/receipts', receiptsRouter);
 app.use('/api/backup', backupRouter);
+app.use('/api/estimates', estimatesRouter);
 
 app.get('/api/health', (req, res) => {
   res.status(200).json({ status: 'ok', message: 'Backend is running' });
@@ -120,7 +122,8 @@ app.get('/api/health', (req, res) => {
 app.get('/api/master-data', async (req, res) => {
   try {
     const tenantFilter = getTenantFilter(req);
-    const [pCats, newSubCats, locations, companies, cities, customerTypes, supplierTypes, mainGroups, subGroup01s, subGroup02s, pTypes, weightUnits, activeTypes, zones, areaRecords, routes, loadTypes, vanRecs, employees] = await Promise.all([
+    const [brands, pCats, newSubCats, locations, companies, cities, customerTypes, supplierTypes, mainGroups, subGroup01s, subGroup02s, pTypes, weightUnits, activeTypes, zones, areaRecords, routes, loadTypes, vanRecs, employees] = await Promise.all([
+      prisma.brand.findMany({ where: tenantFilter, orderBy: { name: 'asc' } }),
       prisma.pCat.findMany({ where: tenantFilter }),
       prisma.subCat.findMany({ where: tenantFilter }),
       prisma.location.findMany({ where: tenantFilter }),
@@ -157,6 +160,7 @@ app.get('/api/master-data', async (req, res) => {
 
     res.json({
       categories,
+      brands,
       companies,
       locations,
       cities,

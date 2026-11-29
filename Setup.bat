@@ -40,6 +40,21 @@ echo  [OK] Node.js is installed.
 echo.
 
 :: --------------------------------------------------------------------
+:: 1b) First run: unique settings file + empty database for this PC.
+::     Never overwrites an existing database or settings file.
+:: --------------------------------------------------------------------
+if not exist "%~dp0backend\scripts\first-run.js" goto :skip_firstrun
+node "%~dp0backend\scripts\first-run.js"
+if errorlevel 1 (
+    echo.
+    echo  [ERROR] First-run setup failed. See the message above.
+    pause
+    exit /b 1
+)
+echo.
+:skip_firstrun
+
+:: --------------------------------------------------------------------
 :: 2) Create a Desktop shortcut for everyday launching
 :: --------------------------------------------------------------------
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\POS Jabbar.lnk'); $s.TargetPath='%~dp0Start_POS_Production.bat'; $s.WorkingDirectory='%~dp0'; $s.IconLocation='%SystemRoot%\System32\shell32.dll,13'; $s.Save()" >nul 2>nul

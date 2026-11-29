@@ -1,6 +1,6 @@
 import React, { forwardRef } from 'react';
 
-export type ReceiptType = 'sale' | 'purchase' | 'sales-return' | 'purchase-return' | 'payment' | 'salary';
+export type ReceiptType = 'sale' | 'estimate' | 'purchase' | 'sales-return' | 'purchase-return' | 'payment' | 'salary';
 
 export type HistoryLogItem = {
   id?: number;
@@ -37,6 +37,9 @@ export type ReceiptData = {
   bookerName?: string;
   paymentMethod?: string;
   refNumber?: string;
+  validUntil?: string | Date;
+  estimateStatus?: string;
+  miscCharges?: number;
   items?: ReceiptItem[];
   grossAmount?: number;
   totalDiscount?: number;
@@ -123,6 +126,7 @@ type ReceiptDocumentProps = {
 
 const RECEIPT_COLORS: Record<ReceiptType, { bg: string; accent: string; label: string }> = {
   'sale':            { bg: '#ecfdf5', accent: '#059669', label: 'Sales Invoice' },
+  'estimate':        { bg: '#fff7ed', accent: '#c2410c', label: 'Estimate / Quotation' },
   'purchase':        { bg: '#eff6ff', accent: '#2563eb', label: 'Goods Receive Note / Purchase Order' },
   'sales-return':    { bg: '#fef3c7', accent: '#d97706', label: 'Sales/Purchase Return Credit Note' },
   'purchase-return': { bg: '#fce7f3', accent: '#db2777', label: 'Purchase Return Credit Note' },
@@ -516,6 +520,69 @@ const SalaryReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
   </>
 );
 
+/* ======== ESTIMATE / QUOTATION ======== */
+const EstimateReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
+  <>
+    {d.estimateStatus && d.estimateStatus !== 'OPEN' && (
+      <div style={{ textAlign: 'center', fontWeight: 800, fontSize: '12px', color: '#dc2626', border: '1.5px solid #dc2626', borderRadius: '4px', padding: '4px', marginBottom: '6px' }}>
+        {d.estimateStatus === 'CONVERTED' ? 'CONVERTED TO SALE' : 'CANCELLED'}
+      </div>
+    )}
+    <MetaRow label="Estimate #" value={d.invoiceNumber} />
+    <MetaRow label="Date" value={formatDateTimeWithSeconds(d.date)} />
+    {d.validUntil && <MetaRow label="Valid Until" value={new Date(d.validUntil).toLocaleDateString()} />}
+    <MetaRow label="Customer" value={d.customerName || 'Walk-in Customer'} />
+    {d.salesmanName && <MetaRow label="Prepared By" value={d.salesmanName} />}
+    {d.remarks && <MetaRow label="Remarks" value={d.remarks} />}
+    <div style={s.sep} />
+    <table style={s.table}>
+      <thead>
+        <tr>
+          <th style={s.th}>Sr#</th>
+          <th style={s.th}>Item Description</th>
+          <th style={s.thRight}>Qty</th>
+          <th style={s.thRight}>Rate</th>
+          <th style={s.thRight}>Disc%</th>
+          <th style={s.thRight}>Cash Disc</th>
+          <th style={s.thRight}>Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        {(d.items || []).map((item, i) => (
+          <tr key={i} style={{ pageBreakInside: 'avoid' }}>
+            <td style={s.td}>{item.sr || i + 1}</td>
+            <td style={s.td}>{item.name}</td>
+            <td style={s.tdRight}>{item.qty} {item.unitType === 'CARTON' ? 'Ctn' : 'Pcs'}</td>
+            <td style={s.tdRight}>{fmt(item.rate ?? item.price)}</td>
+            <td style={s.tdRight}>{item.discPercent ?? 0}%</td>
+            <td style={s.tdRight}>{fmt(item.cashDisc ?? item.cashDiscount ?? 0)}</td>
+            <td style={s.tdRight}>{fmt(item.netAmount)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    <div style={s.sep} />
+    <div style={s.totalRow}><span style={s.totalLabel}>Gross Amount</span><span style={s.totalValue}>{fmt(d.grossAmount)}</span></div>
+    {(d.totalDiscount ?? 0) > 0 && (
+      <div style={s.totalRow}><span style={s.totalLabel}>Total Discounts</span><span style={{ ...s.totalValue, color: '#dc2626' }}>-{fmt(d.totalDiscount)}</span></div>
+    )}
+    {(d.deliveryCharges ?? 0) > 0 && (
+      <div style={s.totalRow}><span style={s.totalLabel}>Freight / Delivery Charges</span><span style={{ ...s.totalValue, color: '#0284c7' }}>+{fmt(d.deliveryCharges)}</span></div>
+    )}
+    {(d.labourCharges ?? 0) > 0 && (
+      <div style={s.totalRow}><span style={s.totalLabel}>Labour / Handling Charges</span><span style={{ ...s.totalValue, color: '#0284c7' }}>+{fmt(d.labourCharges)}</span></div>
+    )}
+    {(d.miscCharges ?? 0) > 0 && (
+      <div style={s.totalRow}><span style={s.totalLabel}>Other Charges</span><span style={{ ...s.totalValue, color: '#0284c7' }}>+{fmt(d.miscCharges)}</span></div>
+    )}
+    <div style={s.grandTotal}><span>Estimated Total</span><span>{fmt(d.netPayable)}</span></div>
+    <div style={{ marginTop: '10px', padding: '6px 8px', border: '1px dashed #c2410c', borderRadius: '4px', fontSize: '10px', color: '#7c2d12', textAlign: 'center', lineHeight: 1.4 }}>
+      This is an estimate only, not a bill or receipt. No payment has been taken.
+      Prices and stock availability may change{d.validUntil ? ' after the validity date' : ''}.
+    </div>
+  </>
+);
+
 /* ======== MAIN DOCUMENT ======== */
 const ReceiptDocument = forwardRef<HTMLDivElement, ReceiptDocumentProps>(({ type, data }, ref) => {
   const config = RECEIPT_COLORS[type];
@@ -523,6 +590,7 @@ const ReceiptDocument = forwardRef<HTMLDivElement, ReceiptDocumentProps>(({ type
   const renderBody = () => {
     switch (type) {
       case 'sale': return <SaleReceipt d={data} />;
+      case 'estimate': return <EstimateReceipt d={data} />;
       case 'purchase': return <PurchaseReceipt d={data} />;
       case 'sales-return': return <SalesReturnReceipt d={data} />;
       case 'purchase-return': return <PurchaseReturnReceipt d={data} />;

@@ -50,6 +50,8 @@ Thumbs.db
 backend/**/*.js
 # ...but keep hand-written JS tooling that is real source, not a build artifact
 !backend/scripts/postbuild.js
+!backend/scripts/first-run.js
+!backend/scripts/make-release.js
 !backend/jest.config.js
 
 # Issued client licences (per-client, not for version control)

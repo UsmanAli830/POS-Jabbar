@@ -1,9 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import cron from 'node-cron';
-
-const DB_PATH = path.resolve(__dirname, '../prisma/dev.db');
-const BACKUPS_DIR = path.resolve(__dirname, '../backups');
+import { DB_PATH, BACKUPS_DIR } from '../utils/paths';
 const MAX_BACKUPS_TO_KEEP = 60; // Retains 15 days of 6-hour backups
 
 /**

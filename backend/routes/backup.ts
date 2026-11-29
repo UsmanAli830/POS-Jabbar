@@ -3,9 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import { runDatabaseBackup } from '../scripts/backup';
 import { authenticate, requireSuperAdmin, AuthenticatedRequest } from '../middleware/auth';
+import { BACKUPS_DIR } from '../utils/paths';
 
 const router = Router();
-const BACKUPS_DIR = path.resolve(__dirname, '../backups');
 
 // Backups contain the WHOLE database (every tenant), so only the software
 // supplier (Super Admin) may list, create or download them. A store admin

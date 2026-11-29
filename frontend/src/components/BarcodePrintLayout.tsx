@@ -40,7 +40,7 @@ const BarcodePrintLayout = forwardRef<HTMLDivElement, Props>(({ printQueue }, re
         </style>
         {expandedItems.map((item: any, index: number) => (
           <div key={index} className="sticker-cell">
-            <div className="sticker-brand">{item.company?.name || 'Wholesale ERP'}</div>
+            <div className="sticker-brand">{item.brand?.name || item.company?.name || 'Wholesale ERP'}</div>
             <div className="sticker-title">{item.productName}</div>
             <div className="sticker-sub">
               {item.size ? `Sz: ${item.size}` : ''} 

@@ -14,7 +14,7 @@ const BarcodeStudio: React.FC = () => {
   const [genData, setGenData] = useState({
     productName: '',
     categoryId: '',
-    companyId: '',
+    brandId: '',
     salePrice: '',
     costPrice: '',
     quantityToGenerate: '10',
@@ -22,7 +22,7 @@ const BarcodeStudio: React.FC = () => {
   });
 
   const [categories, setCategories] = useState<any[]>([]);
-  const [companies, setCompanies] = useState<any[]>([]);
+  const [brands, setBrands] = useState<any[]>([]);
 
   // Print Existing Mode State
   const [searchQuery, setSearchQuery] = useState('');
@@ -42,7 +42,7 @@ const BarcodeStudio: React.FC = () => {
       if (res.ok) {
         const data = await res.json();
         setCategories(data.categories);
-        setCompanies(data.companies);
+        setBrands(data.brands || []);
       }
     } catch (e) {
       console.error(e);
@@ -195,10 +195,10 @@ const BarcodeStudio: React.FC = () => {
               </div>
 
               <div className="form-group">
-                <label className="desktop-label">Company</label>
-                <select name="companyId" value={genData.companyId} onChange={handleGenChange} className="desktop-input">
+                <label className="desktop-label">Brand</label>
+                <select name="brandId" value={genData.brandId} onChange={handleGenChange} className="desktop-input">
                   <option value="">-- Select --</option>
-                  {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  {brands.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
 

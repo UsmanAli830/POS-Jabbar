@@ -124,7 +124,7 @@ const BarcodeGenerator: React.FC<Props> = ({ selectedProduct, allProducts, onSel
           {/* Visual Preview */}
           <div style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
             <div style={{ background: 'white', padding: '16px', borderRadius: '8px', border: '1px solid #cbd5e1', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)', width: '250px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              <div style={{ fontSize: '14px', fontWeight: 800, textAlign: 'center', marginBottom: '2px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{selectedProduct.company?.name || 'Wholesale ERP'}</div>
+              <div style={{ fontSize: '14px', fontWeight: 800, textAlign: 'center', marginBottom: '2px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{selectedProduct.brand?.name || selectedProduct.company?.name || 'Wholesale ERP'}</div>
               <div style={{ fontSize: '12px', fontWeight: 600, textAlign: 'center', marginBottom: '2px' }}>{selectedProduct.productName}</div>
               <div style={{ fontSize: '10px', color: '#475569', textAlign: 'center', marginBottom: '8px' }}>
                 {selectedProduct.size ? `Size: ${selectedProduct.size}` : ''} 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search, ShoppingCart, Plus, Minus, Trash2, CreditCard, Banknote, X, Save, User, Barcode, CheckCircle, RotateCcw, Pause, ChevronLeft, ChevronRight, History, ReceiptText } from 'lucide-react';
+import { Search, ShoppingCart, Plus, Minus, Trash2, CreditCard, Banknote, X, Save, User, Barcode, CheckCircle, RotateCcw, Pause, ChevronLeft, ChevronRight, History, ReceiptText, FileText, ClipboardList, Printer, ShoppingBag, Ban } from 'lucide-react';
 import TimeclockModal from '../components/TimeclockModal';
 import Receipt from '../components/Receipt';
 import InvoiceDetailsModal from '../components/InvoiceDetailsModal';
@@ -132,6 +132,15 @@ const POSRegister: React.FC = () => {
   const allowNegativeStock = settings?.allowNegativeStock ?? false;
   const [printData, setPrintData] = useState<any>(null);
   const [receiptModal, setReceiptModal] = useState<{ isOpen: boolean; type: ReceiptType; data: ReceiptData }>({ isOpen: false, type: 'sale', data: {} });
+
+  // Estimates / Quotations — saved quotes that never touch stock or ledgers.
+  const [loadedEstimate, setLoadedEstimate] = useState<{ id: number; label: string } | null>(null);
+  const [isSavingEstimate, setIsSavingEstimate] = useState(false);
+  const [showEstimatesModal, setShowEstimatesModal] = useState(false);
+  const [estimatesList, setEstimatesList] = useState<any[]>([]);
+  const [estimatesStatusFilter, setEstimatesStatusFilter] = useState<'OPEN' | 'CONVERTED' | 'CANCELLED' | ''>('OPEN');
+  const [estimatesSearch, setEstimatesSearch] = useState('');
+  const [estimatesLoading, setEstimatesLoading] = useState(false);
   const [scanToast, setScanToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const toastTimeoutRef = useRef<any>(null);
 
@@ -397,6 +406,7 @@ const POSRegister: React.FC = () => {
         }
 
         setEditingSaleId(sale?.id || null);
+        setLoadedEstimate(null);
         setRefNumber(sale?.invoiceNumber || (sale?.id ? `INV-${sale.id}` : q));
 
         // Customer Object & State Protection
@@ -492,6 +502,7 @@ const POSRegister: React.FC = () => {
     setDiscountOrder(null);
     setExpense(0);
     setPaymentReceived('');
+    setLoadedEstimate(null);
     fetchNextInvoiceNumber();
   };
 
@@ -1133,6 +1144,24 @@ const POSRegister: React.FC = () => {
 
         showScanToast(editingSaleId ? 'Invoice updated successfully.' : 'Sale completed successfully.', 'success');
 
+        // If this sale was made from a saved estimate, mark that estimate converted.
+        // The sale itself already succeeded, so a failure here only warns.
+        if (loadedEstimate && !editingSaleId) {
+          try {
+            const convRes = await fetch(`http://localhost:3000/api/estimates/${loadedEstimate.id}/mark-converted`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ saleId: saleData.id })
+            });
+            if (!convRes.ok) {
+              const err = await convRes.json().catch(() => ({}));
+              alert(`Sale saved, but ${loadedEstimate.label} could not be marked converted: ${err.error || convRes.status}`);
+            }
+          } catch {
+            alert(`Sale saved, but ${loadedEstimate.label} could not be marked converted (network error).`);
+          }
+        }
+
         // Reset Cart & Form state cleanly to fresh sale mode
         handleResetForm();
 
@@ -1152,6 +1181,219 @@ const POSRegister: React.FC = () => {
       alert('Network error while completing transaction.');
     } finally {
       setIsCheckingOut(false);
+    }
+  };
+
+  // ===================== ESTIMATES / QUOTATIONS =====================
+  const ESTIMATE_VALID_DAYS = 7;
+
+  const estimateToReceipt = (est: any): ReceiptData => ({
+    invoiceNumber: `EST-${est.estimateNumber}`,
+    date: est.date,
+    validUntil: est.validUntil || undefined,
+    estimateStatus: est.status,
+    customerName: est.customerRec?.custName || est.customerName || 'Walk-in Customer',
+    salesmanName: est.preparedByName || undefined,
+    remarks: est.remarks || undefined,
+    items: (est.details || []).map((d: any, idx: number) => ({
+      sr: idx + 1,
+      name: d.productName,
+      qty: d.qty,
+      unitType: d.unitType,
+      rate: d.rate,
+      discPercent: d.discPercent || 0,
+      cashDisc: d.cashDiscount || 0,
+      netAmount: d.netAmount
+    })),
+    grossAmount: est.grossAmount,
+    totalDiscount: est.discountAmount,
+    deliveryCharges: est.deliveryCharges,
+    labourCharges: est.labourCharges,
+    miscCharges: est.miscCharges,
+    netPayable: est.totalAmount,
+    storeName: settings?.storeName || 'Ammad Sanitary',
+    storeAddress: settings?.storeAddress || 'Main Wholesale Market, G.T. Road',
+    receiptFooter: settings?.receiptFooter || 'Thank you for your business! — Ammad Sanitary'
+  });
+
+  const handleSaveEstimate = async () => {
+    if (cart.length === 0) {
+      alert('Cannot save estimate: Sales grid is empty!');
+      return;
+    }
+    setIsSavingEstimate(true);
+    try {
+      const validUntil = new Date();
+      validUntil.setDate(validUntil.getDate() + ESTIMATE_VALID_DAYS);
+      const payload = {
+        items: cart.map(item => ({
+          productRecId: item.id,
+          productCode: item.productCode,
+          productName: item.productName,
+          unitType: item.unitType || 'PIECE',
+          qty: item.cartQuantity,
+          rate: item.rate,
+          discPercent: item.discountPercent || 0,
+          cashDiscount: item.cashDiscount || 0,
+          discountOrder: item.discountOrder || null
+        })),
+        customerId: customerId || undefined,
+        billDiscount: Math.max(0, eligibleAmount - netValue),
+        deliveryCharges: delChargesVal,
+        labourCharges: labChargesVal,
+        miscCharges: Number(expense) || 0,
+        remarks: remarks || undefined,
+        validUntil: validUntil.toISOString()
+      };
+      const url = loadedEstimate
+        ? `http://localhost:3000/api/estimates/${loadedEstimate.id}`
+        : 'http://localhost:3000/api/estimates';
+      const res = await fetch(url, {
+        method: loadedEstimate ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert('Estimate Error: ' + (data.error || 'Failed to save estimate'));
+        return;
+      }
+      setReceiptModal({ isOpen: true, type: 'estimate', data: estimateToReceipt(data) });
+      showScanToast(`${loadedEstimate ? 'Updated' : 'Saved'} estimate EST-${data.estimateNumber}. No stock was deducted.`, 'success');
+      handleResetForm();
+    } catch (e) {
+      console.error(e);
+      alert('Network error while saving estimate.');
+    } finally {
+      setIsSavingEstimate(false);
+    }
+  };
+
+  const fetchEstimates = async (status = estimatesStatusFilter, q = estimatesSearch) => {
+    setEstimatesLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (status) params.set('status', status);
+      if (q.trim()) params.set('q', q.trim());
+      const res = await fetch(`http://localhost:3000/api/estimates?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) setEstimatesList(await res.json());
+    } catch (e) {
+      console.error('Failed to fetch estimates', e);
+    } finally {
+      setEstimatesLoading(false);
+    }
+  };
+
+  const openEstimatesModal = () => {
+    setShowEstimatesModal(true);
+    fetchEstimates();
+  };
+
+  const fetchEstimateById = async (id: number) => {
+    const res = await fetch(`http://localhost:3000/api/estimates/${id}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Estimate not found');
+    return data;
+  };
+
+  const handlePrintEstimate = async (id: number) => {
+    try {
+      const est = await fetchEstimateById(id);
+      setReceiptModal({ isOpen: true, type: 'estimate', data: estimateToReceipt(est) });
+    } catch (e: any) {
+      alert(e.message);
+    }
+  };
+
+  const handleLoadEstimate = async (id: number) => {
+    if (cart.length > 0 && !window.confirm('This will replace the items currently in the grid. Continue?')) return;
+    try {
+      const est = await fetchEstimateById(id);
+      if (est.status !== 'OPEN') {
+        alert(`EST-${est.estimateNumber} is ${String(est.status).toLowerCase()} and cannot be loaded.`);
+        return;
+      }
+      const missing: string[] = [];
+      const mappedCart: CartItem[] = (est.details || []).map((d: any) => {
+        const prod = products.find(p => p.id === d.productRecId);
+        if (!prod) missing.push(d.productName);
+        const packSize = Number(prod?.packSize || 1);
+        const grossAmount = Number(d.grossAmount) || d.qty * d.rate;
+        const netAmount = Number(d.netAmount);
+        return {
+          ...(prod || {
+            id: d.productRecId,
+            productCode: d.productCode || '',
+            barCode: '',
+            productName: d.productName,
+            salePrice: d.rate,
+            packSize: 1,
+            baseUom: 'Pcs',
+            bulkUom: 'Pack',
+            currentStock: 0
+          }),
+          // Quoted values win over current product prices.
+          cartQuantity: d.qty,
+          unitType: d.unitType === 'CARTON' ? 'CARTON' : 'PIECE',
+          priceMode: cartPriceMode,
+          cartonQty: d.unitType === 'CARTON' ? d.qty : 0,
+          totalQty: d.qty * packSize,
+          rate: d.rate,
+          grossAmount,
+          discountPercent: d.discPercent || 0,
+          cashDiscount: d.cashDiscount || 0,
+          discountOrder: d.discountOrder || null,
+          discountAmount: Math.max(0, grossAmount - netAmount),
+          netAmount,
+          bonusQty: 0
+        } as CartItem;
+      });
+
+      handleResetForm();
+      setCart(mappedCart);
+      setCustomerId(est.customerRecId || '');
+      setRemarks(est.remarks || '');
+      setDeliveryCharges(est.deliveryCharges || '');
+      setLabourCharges(est.labourCharges || '');
+      setExpense(est.miscCharges || 0);
+      // Re-apply any bill-level discount as a cash discount on the bill.
+      const itemsNet = mappedCart.reduce((s, i) => s + i.netAmount, 0);
+      const billDisc = Math.round((itemsNet - (est.totalAmount - (est.deliveryCharges || 0) - (est.labourCharges || 0) - (est.miscCharges || 0))) * 100) / 100;
+      if (billDisc > 0) {
+        setCashDiscount(billDisc);
+        setDiscountOrder('CASH_FIRST');
+      }
+      setLoadedEstimate({ id: est.id, label: `EST-${est.estimateNumber}` });
+      setShowEstimatesModal(false);
+      showScanToast(`Loaded EST-${est.estimateNumber} (${mappedCart.length} items)`, 'success');
+      if (missing.length > 0) {
+        alert(`These products no longer exist in the product list and may fail at checkout:\n- ${missing.join('\n- ')}`);
+      }
+    } catch (e: any) {
+      alert(e.message);
+    }
+  };
+
+  const handleCancelEstimate = async (id: number, label: string) => {
+    if (!window.confirm(`Cancel ${label}? It will stay in the list as Cancelled.`)) return;
+    try {
+      const res = await fetch(`http://localhost:3000/api/estimates/${id}/cancel`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error || 'Failed to cancel estimate');
+        return;
+      }
+      if (loadedEstimate?.id === id) setLoadedEstimate(null);
+      fetchEstimates();
+    } catch {
+      alert('Network error while cancelling estimate.');
     }
   };
 
@@ -2213,8 +2455,49 @@ const POSRegister: React.FC = () => {
                     cursor: cart.length === 0 || isCheckingOut ? 'not-allowed' : 'pointer'
                   }}
                 >
-                  <CheckCircle size={14} className="text-white" /> {isCheckingOut ? 'Processing...' : 'COMPLETE SALE'}
+                  <CheckCircle size={14} className="text-white" /> {isCheckingOut ? 'Processing...' : (loadedEstimate ? `COMPLETE SALE FROM ${loadedEstimate.label}` : 'COMPLETE SALE')}
                 </button>
+
+                {loadedEstimate && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', background: '#fff7ed', border: '1px solid #fdba74', color: '#9a3412', borderRadius: '4px', padding: '3px 6px', fontSize: '10px', fontWeight: 700 }}>
+                    <span>Editing estimate {loadedEstimate.label}. Completing the sale marks it converted.</span>
+                    <button
+                      onClick={() => { handleResetForm(); showScanToast('Estimate closed without changes', 'success'); }}
+                      title="Close estimate"
+                      style={{ background: 'none', border: 'none', color: '#9a3412', cursor: 'pointer', padding: 0, display: 'flex' }}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' }}>
+                  <button
+                    onClick={handleSaveEstimate}
+                    disabled={cart.length === 0 || isSavingEstimate}
+                    title="Save and print a priced quote. Does not deduct stock or post to any ledger."
+                    style={{
+                      background: cart.length === 0 || isSavingEstimate ? '#cbd5e1' : '#c2410c',
+                      color: '#ffffff', fontWeight: 700, fontSize: '11px', padding: '6px 8px', borderRadius: '6px', border: 'none',
+                      cursor: cart.length === 0 || isSavingEstimate ? 'not-allowed' : 'pointer',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px'
+                    }}
+                  >
+                    <FileText size={12} /> {isSavingEstimate ? 'Saving...' : (loadedEstimate ? 'Update Estimate' : 'Save as Estimate')}
+                  </button>
+
+                  <button
+                    onClick={openEstimatesModal}
+                    title="View, print, load or cancel saved estimates"
+                    style={{
+                      background: '#ffffff', color: '#c2410c', fontWeight: 700, fontSize: '11px', padding: '6px 8px', borderRadius: '6px',
+                      border: '1px solid #c2410c', cursor: 'pointer',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px'
+                    }}
+                  >
+                    <ClipboardList size={12} /> Estimates
+                  </button>
+                </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' }}>
                   <button
@@ -2402,6 +2685,121 @@ const POSRegister: React.FC = () => {
           if (customerId) fetchBottomHistory();
         }}
       />
+
+      {/* ESTIMATES / QUOTATIONS LIST MODAL */}
+      {showEstimatesModal && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          onClick={() => setShowEstimatesModal(false)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{ background: '#ffffff', width: '820px', maxWidth: '95vw', maxHeight: '85vh', display: 'flex', flexDirection: 'column', borderRadius: '8px', boxShadow: '0 10px 25px rgba(0,0,0,0.2)', overflow: 'hidden' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderBottom: '1px solid #e2e8f0', background: '#fff7ed' }}>
+              <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 800, color: '#7c2d12', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <ClipboardList size={16} /> Estimates / Quotations
+              </h3>
+              <button onClick={() => setShowEstimatesModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={16} /></button>
+            </div>
+
+            <div style={{ display: 'flex', gap: '6px', padding: '8px 14px', borderBottom: '1px solid #e2e8f0', alignItems: 'center' }}>
+              {(['OPEN', 'CONVERTED', 'CANCELLED', ''] as const).map(st => (
+                <button
+                  key={st || 'ALL'}
+                  onClick={() => { setEstimatesStatusFilter(st); fetchEstimates(st, estimatesSearch); }}
+                  style={{
+                    padding: '4px 10px', fontSize: '11px', fontWeight: 700, borderRadius: '4px', cursor: 'pointer',
+                    border: '1px solid #c2410c',
+                    background: estimatesStatusFilter === st ? '#c2410c' : '#ffffff',
+                    color: estimatesStatusFilter === st ? '#ffffff' : '#c2410c'
+                  }}
+                >
+                  {st ? st.charAt(0) + st.slice(1).toLowerCase() : 'All'}
+                </button>
+              ))}
+              <form
+                onSubmit={e => { e.preventDefault(); fetchEstimates(estimatesStatusFilter, estimatesSearch); }}
+                style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}
+              >
+                <input
+                  type="text"
+                  value={estimatesSearch}
+                  onChange={e => setEstimatesSearch(e.target.value)}
+                  placeholder="EST-# or customer name"
+                  style={{ padding: '4px 6px', fontSize: '11px', border: '1px solid #cbd5e1', borderRadius: '4px', width: '180px' }}
+                />
+                <button type="submit" style={{ padding: '4px 8px', border: '1px solid #cbd5e1', background: '#f8fafc', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                  <Search size={12} />
+                </button>
+              </form>
+            </div>
+
+            <div style={{ flex: 1, overflowY: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px' }}>
+                <thead style={{ position: 'sticky', top: 0, background: '#1e293b', color: '#ffffff' }}>
+                  <tr>
+                    <th style={{ padding: '6px 8px', textAlign: 'left' }}>Estimate #</th>
+                    <th style={{ padding: '6px 8px', textAlign: 'left' }}>Date</th>
+                    <th style={{ padding: '6px 8px', textAlign: 'left' }}>Customer</th>
+                    <th style={{ padding: '6px 8px', textAlign: 'center' }}>Items</th>
+                    <th style={{ padding: '6px 8px', textAlign: 'right' }}>Total</th>
+                    <th style={{ padding: '6px 8px', textAlign: 'center' }}>Status</th>
+                    <th style={{ padding: '6px 8px', textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {estimatesLoading ? (
+                    <tr><td colSpan={7} style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Loading...</td></tr>
+                  ) : estimatesList.length === 0 ? (
+                    <tr><td colSpan={7} style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontStyle: 'italic' }}>
+                      No estimates found. Add items to the grid and click "Save as Estimate".
+                    </td></tr>
+                  ) : estimatesList.map((est, idx) => {
+                    const label = `EST-${est.estimateNumber}`;
+                    const isOpen = est.status === 'OPEN';
+                    const expired = isOpen && est.validUntil && new Date(est.validUntil) < new Date();
+                    const statusColor = est.status === 'OPEN' ? '#c2410c' : est.status === 'CONVERTED' ? '#16a34a' : '#64748b';
+                    const actionBtn: React.CSSProperties = { background: 'none', border: '1px solid #cbd5e1', borderRadius: '4px', padding: '3px 6px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '10px', fontWeight: 700 };
+                    return (
+                      <tr key={est.id} style={{ borderBottom: '1px solid #e2e8f0', background: idx % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
+                        <td style={{ padding: '5px 8px', fontWeight: 800, color: '#0f172a' }}>{label}</td>
+                        <td style={{ padding: '5px 8px' }}>
+                          {new Date(est.date).toLocaleDateString()}
+                          {expired && <span style={{ marginLeft: '4px', color: '#dc2626', fontSize: '9px', fontWeight: 700 }}>(expired)</span>}
+                        </td>
+                        <td style={{ padding: '5px 8px' }}>{est.customerName || 'Walk-in Customer'}</td>
+                        <td style={{ padding: '5px 8px', textAlign: 'center' }}>{est._count?.details ?? '-'}</td>
+                        <td style={{ padding: '5px 8px', textAlign: 'right', fontWeight: 700 }}>Rs. {Number(est.totalAmount || 0).toLocaleString()}</td>
+                        <td style={{ padding: '5px 8px', textAlign: 'center' }}>
+                          <span style={{ color: statusColor, fontWeight: 800, fontSize: '10px' }}>{est.status}</span>
+                        </td>
+                        <td style={{ padding: '5px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          <div style={{ display: 'inline-flex', gap: '4px' }}>
+                            <button onClick={() => handlePrintEstimate(est.id)} style={{ ...actionBtn, color: '#0f172a' }} title="View / print">
+                              <Printer size={11} /> Print
+                            </button>
+                            {isOpen && (
+                              <button onClick={() => handleLoadEstimate(est.id)} style={{ ...actionBtn, color: '#0284c7', borderColor: '#0284c7' }} title="Load into the grid to edit or complete as a sale">
+                                <ShoppingBag size={11} /> Load
+                              </button>
+                            )}
+                            {isOpen && (
+                              <button onClick={() => handleCancelEstimate(est.id, label)} style={{ ...actionBtn, color: '#dc2626', borderColor: '#fca5a5' }} title="Cancel this estimate">
+                                <Ban size={11} /> Cancel
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* PHASE 49: AUTO-POPUP POST-SALE RECEIPT MODAL */}
       <ReceiptModal

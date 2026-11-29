@@ -19,7 +19,7 @@ const TAB_CONFIG: Record<TabKey, { label: string; icon: any; singular: string; p
   subCat: { label: 'Sub-Categories (SubCat)', icon: Layers, singular: 'Sub-Category', placeholder: 'e.g. CPVC Pipes, Ball Valves...' },
   pType: { label: 'Product Types (PType)', icon: Tags, singular: 'Product Type', placeholder: 'e.g. Standard, Luxury, Economy...' },
   weightUnit: { label: 'Weight Units', icon: Scale, singular: 'Weight Unit', placeholder: 'e.g. Pieces (Pcs), Kg, Box, Meter...' },
-  company: { label: 'Brands (Company)', icon: Building2, singular: 'Brand', placeholder: 'e.g. Master, Sonex, IIL, Popular...' },
+  company: { label: 'Brands', icon: Building2, singular: 'Brand', placeholder: 'e.g. Master, Sonex, IIL, Popular...' },
 };
 
 const InventorySettings: React.FC = () => {
@@ -170,7 +170,7 @@ const InventorySettings: React.FC = () => {
       case 'subCat': items = data.newSubCats || []; break;
       case 'pType': items = data.pTypes || []; break;
       case 'weightUnit': items = data.weightUnits || []; break;
-      case 'company': items = data.companies || []; break;
+      case 'company': items = data.brands || []; break; // 'company' tab = product brands (backend maps it to Brand)
       default: items = [];
     }
     if (!searchQuery.trim()) return items;

@@ -14,7 +14,7 @@ const ProductsRecord: React.FC = () => {
   const [pTypes, setPTypes] = useState<any[]>([]);
   const [weightUnits, setWeightUnits] = useState<any[]>([]);
   const [activeTypes, setActiveTypes] = useState<any[]>([]);
-  const [companies, setCompanies] = useState<any[]>([]);
+  const [brands, setBrands] = useState<any[]>([]);
   const [formulas, setFormulas] = useState<any[]>([]);
   
   const [formData, setFormData] = useState({
@@ -30,7 +30,7 @@ const ProductsRecord: React.FC = () => {
     pTypeId: '',
     weightUnitId: '',
     formulaId: '',
-    companyId: '',
+    brandId: '',
     activeTypeId: ''
   });
 
@@ -100,7 +100,7 @@ const ProductsRecord: React.FC = () => {
             pTypeId: matchedProduct.pTypeId?.toString() || '',
             weightUnitId: matchedProduct.weightUnitId?.toString() || '',
             formulaId: matchedProduct.formulaId?.toString() || '',
-            companyId: matchedProduct.companyId?.toString() || '',
+            brandId: matchedProduct.brandId?.toString() || '',
             activeTypeId: matchedProduct.activeTypeId?.toString() || ''
           });
         }
@@ -134,7 +134,7 @@ const ProductsRecord: React.FC = () => {
         setPTypes(data.pTypes || []);
         setWeightUnits(data.weightUnits || []);
         setActiveTypes(data.activeTypes || []);
-        setCompanies(data.companies || []);
+        setBrands(data.brands || []);
       }
     } catch (e) {
       console.error('Failed to fetch master data', e);
@@ -173,7 +173,7 @@ const ProductsRecord: React.FC = () => {
     setFormData({
       productCode: nextCode, barCode: '', productName: '',
       retailPrice: '', costPrice: '', currentStock: '', minLevel: '',
-      pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', companyId: '', activeTypeId: ''
+      pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', brandId: '', activeTypeId: ''
     });
   };
 
@@ -200,7 +200,7 @@ const ProductsRecord: React.FC = () => {
         pTypeId: formData.pTypeId ? parseInt(formData.pTypeId as string) : null,
         weightUnitId: formData.weightUnitId ? parseInt(formData.weightUnitId as string) : null,
         activeTypeId: formData.activeTypeId ? parseInt(formData.activeTypeId as string) : null,
-        companyId: formData.companyId ? parseInt(formData.companyId as string) : null,
+        brandId: formData.brandId ? parseInt(formData.brandId as string) : null,
         formulaId: formData.formulaId ? parseInt(formData.formulaId as string) : null
       };
 
@@ -219,7 +219,7 @@ const ProductsRecord: React.FC = () => {
         setFormData({
           productCode: '', barCode: '', productName: '',
           retailPrice: '', costPrice: '', currentStock: '', minLevel: '',
-          pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', companyId: '', activeTypeId: ''
+          pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', brandId: '', activeTypeId: ''
         });
         setEditingId(null);
         setFormMode('CREATE');
@@ -243,7 +243,7 @@ const ProductsRecord: React.FC = () => {
       if (res.ok) {
         const data = await res.json();
         await fetchMasterData(); // Refresh dropdowns
-        setFormData(prev => ({ ...prev, [modalType === 'category' ? 'pCatId' : 'companyId']: data.id.toString() }));
+        setFormData(prev => ({ ...prev, [modalType === 'category' ? 'pCatId' : 'brandId']: data.id.toString() }));
         setModalType(null);
         setModalValue('');
       } else {
@@ -384,7 +384,7 @@ const ProductsRecord: React.FC = () => {
       pTypeId: pd.pTypeId?.toString() || '',
       weightUnitId: pd.weightUnitId?.toString() || '',
       formulaId: pd.formulaId?.toString() || '',
-      companyId: pd.companyId?.toString() || '',
+      brandId: pd.brandId?.toString() || '',
       activeTypeId: pd.activeTypeId?.toString() || ''
     });
   }, []);
@@ -464,7 +464,7 @@ const ProductsRecord: React.FC = () => {
                     pTypeId: pd.pTypeId?.toString() || '',
                     weightUnitId: pd.weightUnitId?.toString() || '',
                     formulaId: pd.formulaId?.toString() || '',
-                    companyId: pd.companyId?.toString() || '',
+                    brandId: pd.brandId?.toString() || '',
                     activeTypeId: pd.activeTypeId?.toString() || ''
                   });
                 }
@@ -530,9 +530,9 @@ const ProductsRecord: React.FC = () => {
             <div className="form-group">
               <label className="desktop-label">Company</label>
               <div style={{ display: 'flex', gap: '4px' }}>
-                <select name="companyId" value={formData.companyId} onChange={handleChange} className="desktop-input" disabled={formMode === 'VIEW'}>
+                <select name="brandId" value={formData.brandId} onChange={handleChange} className="desktop-input" disabled={formMode === 'VIEW'}>
                   <option value="">-- Select --</option>
-                  {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  {brands.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
                 <button onClick={() => { setModalType('company'); setModalValue(''); }} disabled={formMode === 'VIEW'}>+</button>
               </div>

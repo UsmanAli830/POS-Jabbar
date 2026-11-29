@@ -21,9 +21,15 @@ router.post('/', async (req, res) => {
       case 'category':
         createdRecord = await prisma.category.create({ data: { name: trimmedName } });
         break;
-      case 'company':
-        createdRecord = await prisma.company.create({ data: { name: trimmedName } });
+      // 'company' is the legacy name the UI uses for a product BRAND. It must
+      // never create a Company row: Company is the store/tenant table, and doing
+      // so created a new store per brand and hid products saved under it.
+      case 'brand':
+      case 'company': {
+        const existing = await prisma.brand.findFirst({ where: { name: trimmedName, companyId: tenantCompanyId ?? null } });
+        createdRecord = existing || await prisma.brand.create({ data: { name: trimmedName, companyId: tenantCompanyId ?? null } });
         break;
+      }
       case 'location':
         createdRecord = await prisma.location.create({ data: { name: trimmedName, companyId: tenantCompanyId || null } });
         break;
@@ -82,6 +88,7 @@ router.post('/', async (req, res) => {
 
     res.status(201).json(createdRecord);
   } catch (error: any) {
+    console.error('Create master data failed:', error);
     res.status(500).json({ error: 'Failed to create master data record' });
   }
 });
@@ -117,9 +124,15 @@ router.put('/:type/:id', async (req, res) => {
       case 'weightUnit':
         updatedRecord = await prisma.weightUnit.update({ where: { id: recordId }, data: { name: trimmedName } });
         break;
-      case 'company':
-        updatedRecord = await prisma.company.update({ where: { id: recordId }, data: { name: trimmedName } });
+      case 'brand':
+      case 'company': {
+        // Brand rename, limited to the caller's own store's brands.
+        const tenantCompanyId = getTenantCompanyId(req);
+        const brand = await prisma.brand.findFirst({ where: { id: recordId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } });
+        if (!brand) return res.status(404).json({ error: 'Brand not found.' });
+        updatedRecord = await prisma.brand.update({ where: { id: recordId }, data: { name: trimmedName } });
         break;
+      }
       case 'location':
         updatedRecord = await prisma.location.update({ where: { id: recordId }, data: { name: trimmedName } });
         break;
@@ -184,10 +197,18 @@ router.delete('/:type/:id', async (req, res) => {
         await prisma.productRec.updateMany({ where: { weightUnitId: recordId }, data: { weightUnitId: null } });
         deletedRecord = await prisma.weightUnit.delete({ where: { id: recordId } });
         break;
-      case 'company':
-        // If it's a tenant company, check if it's the primary company
-        deletedRecord = await prisma.company.delete({ where: { id: recordId } });
+      case 'brand':
+      case 'company': {
+        // Brand delete, limited to the caller's own store. Products keep
+        // existing with no brand. (Stores themselves are only managed by the
+        // Super Admin console, never from here.)
+        const tenantCompanyId = getTenantCompanyId(req);
+        const brand = await prisma.brand.findFirst({ where: { id: recordId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } });
+        if (!brand) return res.status(404).json({ error: 'Brand not found.' });
+        await prisma.productRec.updateMany({ where: { brandId: recordId }, data: { brandId: null } });
+        deletedRecord = await prisma.brand.delete({ where: { id: recordId } });
         break;
+      }
       case 'zone':
         await prisma.customerRec.updateMany({ where: { zoneId: recordId }, data: { zoneId: null } });
         deletedRecord = await prisma.zone.delete({ where: { id: recordId } });

@@ -19,7 +19,7 @@ const ProductManagement: React.FC = () => {
   const [pTypes, setPTypes] = useState<any[]>([]);
   const [weightUnits, setWeightUnits] = useState<any[]>([]);
   const [activeTypes, setActiveTypes] = useState<any[]>([]);
-  const [companies, setCompanies] = useState<any[]>([]);
+  const [brands, setBrands] = useState<any[]>([]);
   const [formulas, setFormulas] = useState<any[]>([]);
   
   const [formData, setFormData] = useState({
@@ -42,7 +42,7 @@ const ProductManagement: React.FC = () => {
     pTypeId: '',
     weightUnitId: '',
     formulaId: '',
-    companyId: '',
+    brandId: '',
     activeTypeId: ''
   });
 
@@ -90,7 +90,7 @@ const ProductManagement: React.FC = () => {
     if (res.ok) {
       const newRec = await res.json();
       const newOpt = { id: newRec.id, name: newRec.name };
-      quickAddModal.setter(prev => [...prev, newOpt]);
+      quickAddModal.setter(prev => prev.some((o: any) => o.id === newOpt.id) ? prev : [...prev, newOpt]);
       quickAddModal.selectedSetter(newRec.id);
       setQuickAddModal(null);
     } else {
@@ -128,7 +128,7 @@ const ProductManagement: React.FC = () => {
         setPTypes(data.pTypes || []);
         setWeightUnits(data.weightUnits || []);
         setActiveTypes(data.activeTypes || []);
-        setCompanies(data.companies || []);
+        setBrands(data.brands || []);
       }
     } catch (e) {
       console.error('Failed to fetch master data', e);
@@ -171,7 +171,7 @@ const ProductManagement: React.FC = () => {
       pcsPerCarton: '1', cartonCostPrice: '', cartonRetailPrice: '', cartonWsPrice: '',
       retailPrice: '', wholeSalePrice: '', tradePrice: '', costPrice: '', 
       currentStock: '', minLevel: '', dangerLevel: '',
-      pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', companyId: '', activeTypeId: ''
+      pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', brandId: '', activeTypeId: ''
     });
     setEditingId(null);
     setSelectedProductData(null);
@@ -208,7 +208,7 @@ const ProductManagement: React.FC = () => {
         pTypeId: formData.pTypeId ? parseInt(formData.pTypeId as string) : null,
         weightUnitId: formData.weightUnitId ? parseInt(formData.weightUnitId as string) : null,
         activeTypeId: formData.activeTypeId ? parseInt(formData.activeTypeId as string) : null,
-        companyId: formData.companyId ? parseInt(formData.companyId as string) : null,
+        brandId: formData.brandId ? parseInt(formData.brandId as string) : null,
         formulaId: formData.formulaId ? parseInt(formData.formulaId as string) : null
       };
 
@@ -244,7 +244,7 @@ const ProductManagement: React.FC = () => {
       pcsPerCarton: '1', cartonCostPrice: '', cartonRetailPrice: '', cartonWsPrice: '',
       retailPrice: '', wholeSalePrice: '', tradePrice: '', costPrice: '', 
       currentStock: '', minLevel: '', dangerLevel: '',
-      pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', companyId: '', activeTypeId: ''
+      pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', brandId: '', activeTypeId: ''
     });
     setEditingId(null);
     setFormMode('DISABLED');
@@ -351,7 +351,7 @@ const ProductManagement: React.FC = () => {
       pTypeId: pd.pTypeId?.toString() || '',
       weightUnitId: pd.weightUnitId?.toString() || '',
       formulaId: pd.formulaId?.toString() || '',
-      companyId: (pd.companyId || pd.brandId)?.toString() || '',
+      brandId: pd.brandId?.toString() || '',
       activeTypeId: pd.activeTypeId?.toString() || ''
     });
   }, []);
@@ -553,15 +553,15 @@ const ProductManagement: React.FC = () => {
                 </div>
               </div>
               <div className="form-group">
-                <label className="desktop-label" style={{ fontWeight: 600, color: '#334155' }}>Brand (Company)</label>
+                <label className="desktop-label" style={{ fontWeight: 600, color: '#334155' }}>Brand</label>
                 <div className="flex gap-2 items-center w-full">
-                  <select name="companyId" value={formData.companyId} onChange={handleChange} className="bg-white border border-slate-200 focus:border-[#0088cc] text-slate-800 px-3 py-1.5 rounded-md text-sm outline-none flex-1 shadow-sm" disabled={formMode === 'VIEW' || formMode === 'DISABLED'}>
+                  <select name="brandId" value={formData.brandId} onChange={handleChange} className="bg-white border border-slate-200 focus:border-[#0088cc] text-slate-800 px-3 py-1.5 rounded-md text-sm outline-none flex-1 shadow-sm" disabled={formMode === 'VIEW' || formMode === 'DISABLED'}>
                     <option value="">-- Select --</option>
-                    {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {brands.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                   <button 
                     type="button" 
-                    onClick={() => setQuickAddModal({ type: 'company', title: 'Brand (Company)', setter: setCompanies, selectedSetter: (id) => setFormData(prev => ({ ...prev, companyId: id.toString() })) })} 
+                    onClick={() => setQuickAddModal({ type: 'brand', title: 'Brand', setter: setBrands, selectedSetter: (id) => setFormData(prev => ({ ...prev, brandId: id.toString() })) })} 
                     className="bg-[#0088cc] hover:bg-[#0077b5] text-white p-2 rounded-md transition-colors w-10 h-10 flex items-center justify-center font-bold text-lg flex-shrink-0"
                     disabled={formMode === 'VIEW' || formMode === 'DISABLED'}
                     title="Add New Brand"

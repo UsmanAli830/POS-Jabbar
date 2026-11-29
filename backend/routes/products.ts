@@ -17,6 +17,7 @@ router.get('/', async (req, res) => {
         weightUnit: true,
         formula: true,
         company: true,
+        brand: true,
         activeType: true
       }
     });
@@ -57,6 +58,7 @@ router.get('/search', async (req, res) => {
         weightUnit: true,
         formula: true,
         company: true,
+        brand: true,
         activeType: true
       }
     });
@@ -82,7 +84,9 @@ router.get('/search', async (req, res) => {
 // GET next available product code
 router.get('/next-code', async (req, res) => {
   try {
+    // Codes are unique per store, so only this store's codes matter.
     const products = await prisma.productRec.findMany({
+      where: getTenantFilter(req),
       select: { productCode: true }
     });
 
@@ -114,6 +118,7 @@ router.get('/:id', async (req, res) => {
         weightUnit: true,
         formula: true,
         company: true,
+        brand: true,
         activeType: true
       }
     });
@@ -127,21 +132,24 @@ router.get('/:id', async (req, res) => {
   }
 });
 
+// The store a product belongs to (companyId) is NEVER taken from the request
+// body: it always comes from the logged-in user. Older clients sent the
+// product's *brand* as companyId, which silently moved products into another
+// store; that field is now read as the brand instead.
 function parseProductData(body: any) {
   const data = { ...body };
 
-  // Map brandId to companyId if brandId is provided
-  if (data.brandId !== undefined && data.brandId !== null && data.brandId !== '') {
-    data.companyId = data.brandId;
+  if ((data.brandId === undefined || data.brandId === '' || data.brandId === null) && data.companyId !== undefined) {
+    data.brandId = data.companyId;
   }
 
   // Convert strings to numbers if they exist
   const numericFields = [
     'retailPrice', 'costPrice', 'wholeSalePrice', 'tradePrice', 'currentStock', 'minLevel', 'dangerLevel',
-    'pCatId', 'subCatId', 'pTypeId', 'weightUnitId', 'formulaId', 'companyId', 'brandId', 'activeTypeId',
+    'pCatId', 'subCatId', 'pTypeId', 'weightUnitId', 'formulaId', 'brandId', 'activeTypeId',
     'pcsPerCarton', 'cartonCostPrice', 'cartonRetailPrice', 'cartonWsPrice'
   ];
-  
+
   numericFields.forEach(field => {
     if (data[field] !== undefined && data[field] !== null) {
       if (data[field] === '') {
@@ -153,14 +161,17 @@ function parseProductData(body: any) {
   });
 
   // String optional unique fields
+  if (typeof data.barCode === 'string') data.barCode = data.barCode.trim();
+  if (typeof data.productCode === 'string') data.productCode = data.productCode.trim();
+  if (typeof data.productName === 'string') data.productName = data.productName.trim();
   if (data.barCode === '') data.barCode = null;
   if (data.productCode === '') data.productCode = null;
 
   // Strictly whitelist allowed fields for Prisma ProductRec model
   const allowedFields = [
-    'productCode', 'barCode', 'productName', 
+    'productCode', 'barCode', 'productName',
     'retailPrice', 'costPrice', 'wholeSalePrice', 'tradePrice', 'currentStock', 'minLevel', 'dangerLevel',
-    'pCatId', 'subCatId', 'pTypeId', 'weightUnitId', 'formulaId', 'companyId', 'activeTypeId',
+    'pCatId', 'subCatId', 'pTypeId', 'weightUnitId', 'formulaId', 'brandId', 'activeTypeId',
     'pcsPerCarton', 'cartonCostPrice', 'cartonRetailPrice', 'cartonWsPrice'
   ];
 
@@ -174,20 +185,73 @@ function parseProductData(body: any) {
   return filteredData;
 }
 
+/** Returns an error message if the product data is invalid, else null. */
+async function validateProductData(data: any, tenantCompanyId: number | null, isCreate: boolean): Promise<string | null> {
+  if (isCreate && (!data.productName || !String(data.productName).trim())) {
+    return 'Product name is required.';
+  }
+  if (data.productName !== undefined && !String(data.productName || '').trim()) {
+    return 'Product name cannot be empty.';
+  }
+  const numeric = ['retailPrice', 'costPrice', 'wholeSalePrice', 'tradePrice', 'currentStock', 'minLevel', 'dangerLevel', 'pcsPerCarton', 'cartonCostPrice', 'cartonRetailPrice', 'cartonWsPrice'];
+  for (const f of numeric) {
+    if (data[f] !== undefined && data[f] !== null && !isFinite(data[f])) return `"${f}" must be a number.`;
+  }
+  // Lookup fields must exist (and, for store-owned lists, belong to this store).
+  const scoped = tenantCompanyId ? { OR: [{ companyId: tenantCompanyId }, { companyId: null }] } : {};
+  const checks: Array<[string, string, () => Promise<unknown>]> = [
+    ['brandId', 'Brand', () => prisma.brand.findFirst({ where: { id: data.brandId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } })],
+    ['pCatId', 'Category', () => prisma.pCat.findFirst({ where: { id: data.pCatId, ...scoped } })],
+    ['subCatId', 'Sub-category', () => prisma.subCat.findFirst({ where: { id: data.subCatId, ...scoped } })],
+    ['pTypeId', 'Product type', () => prisma.pType.findUnique({ where: { id: data.pTypeId } })],
+    ['weightUnitId', 'Weight unit', () => prisma.weightUnit.findUnique({ where: { id: data.weightUnitId } })],
+    ['formulaId', 'Formula', () => prisma.formula.findUnique({ where: { id: data.formulaId } })],
+    ['activeTypeId', 'Active type', () => prisma.activeType.findUnique({ where: { id: data.activeTypeId } })],
+  ];
+  for (const [field, label, find] of checks) {
+    if (data[field] === undefined || data[field] === null) continue;
+    if (!Number.isInteger(data[field]) || !(await find())) {
+      return `${label} not found. Please re-select it (it may have been deleted).`;
+    }
+  }
+  return null;
+}
+
+/** Turns Prisma errors into a clear message instead of a generic failure. */
+function sendProductError(res: any, error: any, fallback: string, data?: any) {
+  if (error?.code === 'P2002') {
+    const target = String(error?.meta?.target || '');
+    if (target.includes('barCode')) {
+      return res.status(409).json({ error: `Barcode "${data?.barCode}" is already used by another product. Use a different barcode or leave it empty.` });
+    }
+    if (target.includes('productCode')) {
+      return res.status(409).json({ error: `Product code "${data?.productCode}" is already used by another product. Use a different code.` });
+    }
+    return res.status(409).json({ error: 'A product with the same code or barcode already exists.' });
+  }
+  if (error?.code === 'P2003') {
+    return res.status(400).json({ error: 'One of the selected options (brand, category, type, unit) no longer exists. Please re-select it.' });
+  }
+  console.error(`[products] ${fallback}:`, error);
+  return res.status(500).json({ error: fallback });
+}
+
 // POST (Create a new product)
 router.post('/', async (req, res) => {
+  let parsedData: any;
   try {
-    const parsedData = parseProductData(req.body);
+    parsedData = parseProductData(req.body);
     const tenantCompanyId = getTenantCompanyId(req);
-    if (tenantCompanyId && !parsedData.companyId) {
-      parsedData.companyId = tenantCompanyId;
-    }
+    const invalid = await validateProductData(parsedData, tenantCompanyId, true);
+    if (invalid) return res.status(400).json({ error: invalid });
+
+    parsedData.companyId = tenantCompanyId ?? null;
     const product = await prisma.productRec.create({
       data: parsedData
     });
     res.status(201).json(product);
   } catch (error: any) {
-    res.status(500).json({ error: 'Failed to create product' });
+    sendProductError(res, error, 'Failed to create product', parsedData);
   }
 });
 
@@ -208,8 +272,16 @@ router.post('/bulk-generate', async (req, res) => {
       return res.status(400).json({ error: 'quantityToGenerate must be between 1 and 1000' });
     }
 
+    // The UI's "companyId" here is the brand; the store always comes from the login.
     const tenantCompanyId = getTenantCompanyId(req);
-    const finalCompanyId = tenantCompanyId || (companyId ? Number(companyId) : null);
+    const finalCompanyId = tenantCompanyId ?? null;
+    const brandIdNum = req.body.brandId ?? companyId;
+    let brandId: number | null = null;
+    if (brandIdNum) {
+      const brand = await prisma.brand.findFirst({ where: { id: Number(brandIdNum), ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } });
+      if (!brand) return res.status(400).json({ error: 'Brand not found. Please re-select it.' });
+      brandId = brand.id;
+    }
 
     const timestampBase = Date.now().toString().slice(-8);
     const baseCode = Math.floor(Math.random() * 90) + 10;
@@ -229,6 +301,7 @@ router.post('/bulk-generate', async (req, res) => {
             currentStock: 0,
             minLevel: 0,
             pCatId: pCatId ? Number(pCatId) : null,
+            brandId,
             companyId: finalCompanyId
           }
         });
@@ -237,7 +310,7 @@ router.post('/bulk-generate', async (req, res) => {
 
     res.status(201).json(result);
   } catch (error: any) {
-    res.status(500).json({ error: 'Bulk generation failed' });
+    sendProductError(res, error, 'Bulk generation failed');
   }
 });
 
@@ -250,10 +323,18 @@ router.put('/bulk', async (req, res) => {
       return res.status(400).json({ error: 'Expected array of updates' });
     }
 
+    // Only this store's products may be bulk-updated.
+    const tenantFilter = getTenantFilter(req);
+    const ids = updates.map((u: any) => Number(u.id));
+    const owned = await prisma.productRec.count({ where: { id: { in: ids }, ...tenantFilter } });
+    if (owned !== new Set(ids).size) {
+      return res.status(404).json({ error: 'One or more products were not found.' });
+    }
+
     const result = await prisma.$transaction(
-      updates.map(update => 
+      updates.map(update =>
         prisma.productRec.update({
-          where: { id: update.id },
+          where: { id: Number(update.id) },
           data: {
             retailPrice: update.retailPrice !== undefined ? Number(update.retailPrice) : undefined,
             costPrice: update.costPrice !== undefined ? Number(update.costPrice) : undefined,
@@ -266,7 +347,7 @@ router.put('/bulk', async (req, res) => {
 
     res.json({ success: true, updatedCount: result.length });
   } catch (error: any) {
-    res.status(500).json({ error: 'Bulk update failed' });
+    sendProductError(res, error, 'Bulk update failed');
   }
 });
 
@@ -281,14 +362,20 @@ router.put('/:id', async (req, res) => {
     }
 
     const parsedData = parseProductData(req.body);
+    const invalid = await validateProductData(parsedData, getTenantCompanyId(req), false);
+    if (invalid) return res.status(400).json({ error: invalid });
 
-    const product = await prisma.productRec.update({
-      where: { id },
-      data: parsedData
-    });
-    res.json(product);
+    try {
+      const product = await prisma.productRec.update({
+        where: { id },
+        data: parsedData
+      });
+      res.json(product);
+    } catch (error: any) {
+      sendProductError(res, error, 'Failed to update product', parsedData);
+    }
   } catch (error: any) {
-    res.status(500).json({ error: 'Failed to update product' });
+    sendProductError(res, error, 'Failed to update product');
   }
 });
 
@@ -342,8 +429,10 @@ router.post('/bulk-upload', async (req, res) => {
       if (!p.productName) continue;
       
       const parsedData = parseProductData(p);
-      if (tenantCompanyId) {
-        parsedData.companyId = tenantCompanyId;
+      parsedData.companyId = tenantCompanyId ?? null;
+      // Spreadsheet rows may carry stale lookup ids; drop invalid ones rather than the row.
+      if (parsedData.brandId && !(await prisma.brand.findFirst({ where: { id: parsedData.brandId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } }))) {
+        delete parsedData.brandId;
       }
 
       if (!parsedData.productCode || parsedData.productCode.trim() === '') {
