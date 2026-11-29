@@ -513,11 +513,11 @@ const EmployeeManagement: React.FC = () => {
 
       if (res.ok) {
         const data = await res.json();
-        alert(`Bulk operation complete: ${data.deletedCount} deleted.`);
+        alert(data.message || `${data.deletedCount} deleted.`);
         fetchEmployees();
         setSelectedRows([]);
       } else {
-        alert('Failed to perform bulk operation.');
+        { const e = await res.json().catch(() => ({})); alert('Could not delete: ' + (e.error || `server error ${res.status}`)); }
       }
     } catch (err) {
       console.error(err);

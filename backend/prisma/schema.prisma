@@ -30,6 +30,7 @@ model Company {
   products              Product[]
   productRecs           ProductRec[]
   brands                Brand[]
+  colors                Color[]
   employees             EmployeeRec[]
   licenses              SoftwareLicense[]
   customerRecs          CustomerRec[]
@@ -432,19 +433,29 @@ model Shift {
 }
 
 model DamagedStock {
-  id           Int      @id @default(autoincrement())
-  productId    Int
-  product      Product  @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  locationId   Int
-  location     Location @relation(fields: [locationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  vendorId     Int?
-  vendor       Vendor?  @relation(fields: [vendorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  quantity     Float
-  description  String
-  status       String   @default("QUARANTINED") // 'QUARANTINED', 'RETURNED', 'WRITTEN_OFF'
-  dateReported DateTime @default(now())
-  companyId    Int?
-  company      Company? @relation(fields: [companyId], references: [id])
+  id             Int         @id @default(autoincrement())
+  // Legacy columns (old product/location/vendor tables). New records use the
+  // *Rec columns below.
+  productId      Int?
+  product        Product?    @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  locationId     Int?
+  location       Location?   @relation(fields: [locationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  vendorId       Int?
+  vendor         Vendor?     @relation(fields: [vendorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  productRecId   Int?
+  productRec     ProductRec? @relation(fields: [productRecId], references: [id])
+  sellerRecId    Int?
+  sellerRec      SellerRec?  @relation(fields: [sellerRecId], references: [id])
+  quantity       Float
+  // Cost of one piece when it was quarantined (used to value write-offs).
+  unitCost       Float       @default(0)
+  // Cash received when sold as scrap.
+  resolvedAmount Float       @default(0)
+  description    String
+  status         String      @default("QUARANTINED") // 'QUARANTINED', 'RETURNED', 'WRITTEN_OFF', 'SCRAP_SALE', 'RESTOCKED'
+  dateReported   DateTime    @default(now())
+  companyId      Int?
+  company        Company?    @relation(fields: [companyId], references: [id])
 }
 
 model StoreSettings {
@@ -455,6 +466,10 @@ model StoreSettings {
   primaryColor       String   @default("#0ea5e9")
   logoUrl            String?
   allowNegativeStock Boolean  @default(false)
+  // Printing: open the print dialog automatically after a sale/purchase is
+  // saved, and the receipt paper size ('58mm','80mm','A5','A4','Letter').
+  autoPrint          Boolean  @default(false)
+  receiptPageSize    String   @default("80mm")
   companyId          Int?
   company            Company? @relation(fields: [companyId], references: [id])
 }
@@ -503,19 +518,28 @@ model BookingSheet {
   taxAmount      Float
   discountAmount Float
   total          Float
-  locationId     Int
-  location       Location     @relation(fields: [locationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  // Legacy location (optional).
+  locationId     Int?
+  location       Location?    @relation(fields: [locationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   paymentMethod  String       @default("CASH")
+  // Advance taken when the order was booked.
   amountPaid     Float        @default(0)
   paymentStatus  String       @default("PAID") // 'PAID', 'PENDING', 'PARTIAL'
   dueDate        DateTime?
+  remarks        String?
+  expenseAmount  Float        @default(0)
   salesmanId     Int?
   salesman       EmployeeRec? @relation("BookingSalesman", fields: [salesmanId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   bookerId       Int?
   booker         EmployeeRec? @relation("BookingBooker", fields: [bookerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  // Legacy customer table.
   customerId     Int?
   customer       Customer?    @relation(fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  customerRecId  Int?
+  customerRec    CustomerRec? @relation(fields: [customerRecId], references: [id])
   status         String       @default("OPEN") // 'OPEN', 'FULFILLED', 'CANCELLED'
+  // The sale created when the booking was delivered.
+  saleMainId     Int?
 
   bookingItems BookingItem[]
   inventoryTx  InventoryTransaction[]
@@ -529,10 +553,15 @@ model BookingItem {
   id             Int          @id @default(autoincrement())
   bookingSheetId Int
   bookingSheet   BookingSheet @relation(fields: [bookingSheetId], references: [id], onDelete: Cascade)
-  productId      Int
-  product        Product      @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  // Legacy product table (optional). New bookings use productRecId.
+  productId      Int?
+  product        Product?     @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  productRecId   Int?
+  productRec     ProductRec?  @relation(fields: [productRecId], references: [id])
+  unitType       String       @default("PIECE")
   quantity       Float
   unitPrice      Float
+  discPercent    Float        @default(0)
   totalPrice     Float
   isBonus        Boolean      @default(false)
   isReplacement  Boolean      @default(false)
@@ -593,10 +622,10 @@ model ProductRec {
   barCode     String?
   productName String
 
-  pcsPerCarton       Int     @default(1)
-  cartonCostPrice    Float?
-  cartonRetailPrice  Float?
-  cartonWsPrice      Float?
+  pcsPerCarton      Int    @default(1)
+  cartonCostPrice   Float?
+  cartonRetailPrice Float?
+  cartonWsPrice     Float?
 
   retailPrice    Float @default(0)
   costPrice      Float @default(0)
@@ -631,11 +660,18 @@ model ProductRec {
   brandId Int?
   brand   Brand? @relation(fields: [brandId], references: [id], onDelete: SetNull)
 
+  // Each product record has ONE colour. The same item in another colour is a
+  // separate product with its own code, barcode, prices and stock.
+  colorId Int?
+  color   Color? @relation(fields: [colorId], references: [id], onDelete: SetNull)
+
   purDtls           PurDtl[]
   saleInvDtls       SaleInvDtl[]
   spotSaleDtls      SpotSaleDtl[]
   manualSaleRtnDtls ManualSaleRtnDtl[]
   PurRtnDtl         PurRtnDtl[]
+  damagedStocks     DamagedStock[]
+  bookingItems      BookingItem[]
 
   @@unique([companyId, productCode])
   @@unique([companyId, barCode])
@@ -645,6 +681,17 @@ model ProductRec {
 // in Company (the store/tenant table), so adding a brand created a new store
 // and products saved under it vanished from the real store.
 model Brand {
+  id        Int          @id @default(autoincrement())
+  name      String
+  companyId Int?
+  company   Company?     @relation(fields: [companyId], references: [id])
+  products  ProductRec[]
+
+  @@unique([companyId, name])
+}
+
+// Product colours, owned by one store (managed like Brands).
+model Color {
   id        Int          @id @default(autoincrement())
   name      String
   companyId Int?
@@ -721,6 +768,7 @@ model CustomerRec {
 
   saleMains          SaleMain[]
   estimates          Estimate[]
+  bookingSheets      BookingSheet[]
   spotSaleMains      SpotSaleMain[]
   manualSaleRtnMains ManualSaleRtnMain[]
   settlementMains    SettlementMain[]
@@ -747,11 +795,12 @@ model SellerRec {
   purMains        PurMain[]
   settlementMains SettlementMain[]
 
-  finHead    FinHead?
-  locations  VendorLocation[]
-  PurRtnMain PurRtnMain[]
-  companyId  Int?
-  company    Company?         @relation(fields: [companyId], references: [id])
+  finHead       FinHead?
+  locations     VendorLocation[]
+  PurRtnMain    PurRtnMain[]
+  damagedStocks DamagedStock[]
+  companyId     Int?
+  company       Company?         @relation(fields: [companyId], references: [id])
 }
 
 model FinHeadMainGroup {
@@ -789,9 +838,15 @@ model CashFlowMAIN {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @default(now()) @updatedAt
   description String?
+  // The document that created this entry, e.g. ('SALE', saleMain.id). Editing
+  // or cancelling that document removes exactly these entries and re-posts.
+  refType     String?
+  refId       Int?
   details     CashFlowDTL[]
   companyId   Int?
   company     Company?      @relation(fields: [companyId], references: [id])
+
+  @@index([refType, refId])
 }
 
 model CashFlowDTL {
@@ -865,11 +920,24 @@ model CashType {
 model PurMain {
   id               Int                     @id @default(autoincrement())
   date             DateTime                @default(now())
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @default(now()) @updatedAt
   sellerRecId      Int?
   sellerRec        SellerRec?              @relation(fields: [sellerRecId], references: [id])
   vendorLocationId Int?
   vendorLocation   VendorLocation?         @relation(fields: [vendorLocationId], references: [id])
+  vendorInvoiceNo  String?
+  grossAmount      Float                   @default(0)
+  discountAmount   Float                   @default(0)
+  // Freight / loading / other charges added to the bill.
+  expenseAmount    Float                   @default(0)
   totalAmount      Float                   @default(0)
+  paidAmount       Float                   @default(0)
+  // Value of goods returned to the vendor against this bill.
+  returnAmount     Float                   @default(0)
+  cashFinHeadId    Int?
+  paymentMethod    String?
+  remarks          String?
   details          PurDtl[]
   historyLogs      TransactionHistoryLog[]
   invoiceNumber    Int?
@@ -880,26 +948,36 @@ model PurMain {
 }
 
 model PurDtl {
-  id           Int        @id @default(autoincrement())
-  purMainId    Int
-  purMain      PurMain    @relation(fields: [purMainId], references: [id], onDelete: Cascade)
-  productRecId Int
-  productRec   ProductRec @relation(fields: [productRecId], references: [id])
-  qty          Float
-  price        Float
-  unitType     String     @default("PIECE")
-  cartonQty    Float?     @default(0)
+  id            Int        @id @default(autoincrement())
+  purMainId     Int
+  purMain       PurMain    @relation(fields: [purMainId], references: [id], onDelete: Cascade)
+  productRecId  Int
+  productRec    ProductRec @relation(fields: [productRecId], references: [id])
+  qty           Float
+  price         Float
+  unitType      String     @default("PIECE")
+  cartonQty     Float?     @default(0)
+  discPercent   Float      @default(0)
+  cashDiscount  Float      @default(0)
+  discountOrder String?
+  grossAmount   Float      @default(0)
+  netAmount     Float      @default(0)
 }
 
 model PurRtnMain {
-  id          Int         @id @default(autoincrement())
-  date        DateTime    @default(now())
-  sellerRecId Int?
-  sellerRec   SellerRec?  @relation(fields: [sellerRecId], references: [id])
-  totalAmount Float       @default(0)
-  details     PurRtnDtl[]
-  companyId   Int?
-  company     Company?    @relation(fields: [companyId], references: [id])
+  id                 Int         @id @default(autoincrement())
+  date               DateTime    @default(now())
+  sellerRecId        Int?
+  sellerRec          SellerRec?  @relation(fields: [sellerRecId], references: [id])
+  purMainId          Int?
+  totalAmount        Float       @default(0)
+  cashReceived       Float       @default(0)
+  balanceAdjustment  Float       @default(0)
+  additionalCashPaid Float       @default(0)
+  remarks            String?
+  details            PurRtnDtl[]
+  companyId          Int?
+  company            Company?    @relation(fields: [companyId], references: [id])
 }
 
 model PurRtnDtl {
@@ -910,6 +988,8 @@ model PurRtnDtl {
   productRec   ProductRec @relation(fields: [productRecId], references: [id])
   qty          Float
   price        Float
+  unitType     String     @default("PIECE")
+  netAmount    Float      @default(0)
 }
 
 model SaleMain {
@@ -947,6 +1027,10 @@ model SaleMain {
   saleLocations      SaleLocation[]
   historyLogs        TransactionHistoryLog[]
   invoiceNumber      Int?
+  // Cash/bank account that received the payment (null = Cash in Till).
+  cashFinHeadId      Int?
+  paymentMethod      String?
+  remarks            String?
   companyId          Int?
   company            Company?                @relation(fields: [companyId], references: [id])
 
@@ -968,6 +1052,8 @@ model SaleInvDtl {
   grossAmount   Float      @default(0)
   netAmount     Float      @default(0)
   discountOrder String?
+  // Cost of ONE unit of this line (per carton for carton lines) at sale time.
+  costPrice     Float      @default(0)
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @default(now()) @updatedAt
 }
@@ -1000,14 +1086,20 @@ model SpotSaleDtl {
 }
 
 model ManualSaleRtnMain {
-  id            Int                @id @default(autoincrement())
-  date          DateTime           @default(now())
-  customerRecId Int?
-  customerRec   CustomerRec?       @relation(fields: [customerRecId], references: [id])
-  totalAmount   Float              @default(0)
-  details       ManualSaleRtnDtl[]
-  companyId     Int?
-  company       Company?           @relation(fields: [companyId], references: [id])
+  id                     Int                @id @default(autoincrement())
+  date                   DateTime           @default(now())
+  customerRecId          Int?
+  customerRec            CustomerRec?       @relation(fields: [customerRecId], references: [id])
+  // The sale invoice this return was made against (null = return without bill).
+  saleMainId             Int?
+  totalAmount            Float              @default(0)
+  cashReturned           Float              @default(0)
+  balanceAdjustment      Float              @default(0)
+  additionalCashReceived Float              @default(0)
+  remarks                String?
+  details                ManualSaleRtnDtl[]
+  companyId              Int?
+  company                Company?           @relation(fields: [companyId], references: [id])
 }
 
 model ManualSaleRtnDtl {
@@ -1018,6 +1110,11 @@ model ManualSaleRtnDtl {
   productRec          ProductRec        @relation(fields: [productRecId], references: [id])
   qty                 Float
   price               Float
+  unitType            String            @default("PIECE")
+  netAmount           Float             @default(0)
+  isDamaged           Boolean           @default(false)
+  // Cost of one unit of this line at the time of the original sale.
+  costPrice           Float             @default(0)
 }
 
 model SettlementMain {
@@ -1067,6 +1164,8 @@ model EmployeeRec {
 
   isAdmin   Boolean  @default(false)
   role      String   @default("EMPLOYEE") // 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE'
+  // Deactivated staff cannot log in; their history (sales, salaries) is kept.
+  isActive  Boolean  @default(true)
   companyId Int?
   company   Company? @relation(fields: [companyId], references: [id])
 
@@ -1117,30 +1216,38 @@ model EmpAttandence {
 }
 
 model EmpSalary {
-  id             Int         @id @default(autoincrement())
-  date           DateTime    @default(now())
-  employeeRecId  Int
-  employeeRec    EmployeeRec @relation(fields: [employeeRecId], references: [id], onDelete: Cascade)
-  salaryAmount   Float       @default(0)
-  deduction      Float       @default(0)
-  extraIncentive Float       @default(0)
-  overtimeHours  Float       @default(0)
-  overtimeRate   Float       @default(0)
-  netAmount      Float       @default(0)
-  month          Int?
-  year           Int?
+  id              Int         @id @default(autoincrement())
+  date            DateTime    @default(now())
+  employeeRecId   Int
+  employeeRec     EmployeeRec @relation(fields: [employeeRecId], references: [id], onDelete: Cascade)
+  salaryAmount    Float       @default(0)
+  deduction       Float       @default(0)
+  extraIncentive  Float       @default(0)
+  overtimeHours   Float       @default(0)
+  overtimeRate    Float       @default(0)
+  netAmount       Float       @default(0)
+  // Breakdown of `deduction`: advances cleared vs other deductions (absence etc.)
+  advanceAdjusted Float       @default(0)
+  otherDeduction  Float       @default(0)
+  // Salary cost booked as expense (= salary + incentive + overtime - other deductions).
+  expenseAmount   Float       @default(0)
+  expenceRecordId Int?
+  month           Int?
+  year            Int?
 }
 
 model EmpAdvanceSalary {
-  id            Int         @id @default(autoincrement())
-  date          DateTime    @default(now())
-  createdAt     DateTime    @default(now())
-  employeeRecId Int
-  employeeRec   EmployeeRec @relation(fields: [employeeRecId], references: [id], onDelete: Cascade)
-  amount        Float       @default(0)
-  status        String      @default("PENDING_ADJUSTMENT")
-  remarks       String?
-  adjustedAt    DateTime?
+  id                 Int         @id @default(autoincrement())
+  date               DateTime    @default(now())
+  createdAt          DateTime    @default(now())
+  employeeRecId      Int
+  employeeRec        EmployeeRec @relation(fields: [employeeRecId], references: [id], onDelete: Cascade)
+  amount             Float       @default(0)
+  status             String      @default("PENDING_ADJUSTMENT")
+  remarks            String?
+  adjustedAt         DateTime?
+  // The salary payment that cleared this advance.
+  adjustedBySalaryId Int?
 }
 
 model AssetType {
@@ -1281,18 +1388,34 @@ model Estimate {
 }
 
 model EstimateItem {
-  id             Int      @id @default(autoincrement())
-  estimateId     Int
-  estimate       Estimate @relation(fields: [estimateId], references: [id], onDelete: Cascade)
-  productRecId   Int
-  productCode    String?
-  productName    String
-  unitType       String   @default("PIECE")
-  qty            Float
-  rate           Float
-  discPercent    Float    @default(0)
-  cashDiscount   Float    @default(0)
-  discountOrder  String?
-  grossAmount    Float    @default(0)
-  netAmount      Float    @default(0)
+  id            Int      @id @default(autoincrement())
+  estimateId    Int
+  estimate      Estimate @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+  productRecId  Int
+  productCode   String?
+  productName   String
+  unitType      String   @default("PIECE")
+  qty           Float
+  rate          Float
+  discPercent   Float    @default(0)
+  cashDiscount  Float    @default(0)
+  discountOrder String?
+  grossAmount   Float    @default(0)
+  netAmount     Float    @default(0)
+}
+
+// A sale or purchase that was cancelled. Its stock and ledger effects were
+// reversed and the bill removed; this row keeps a record of what it was.
+model CancelledDocument {
+  id            Int      @id @default(autoincrement())
+  docType       String // 'SALE' | 'PURCHASE'
+  docNumber     String
+  partyName     String?
+  totalAmount   Float    @default(0)
+  reason        String?
+  snapshot      String // JSON of the bill as it was
+  cancelledById Int?
+  cancelledBy   String?
+  cancelledAt   DateTime @default(now())
+  companyId     Int?
 }

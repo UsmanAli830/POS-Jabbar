@@ -61,7 +61,7 @@ const EmployeeAttendance: React.FC = () => {
 
   const fetchDailyAttendance = async () => {
     try {
-      const res = await fetch(`http://localhost:3000/api/hr/attendance?date=${selectedDate}`);
+      const res = await fetch(`/api/hr/attendance?date=${selectedDate}`);
       if (res.ok) {
         setAttendanceList(await res.json());
       }
@@ -73,7 +73,7 @@ const EmployeeAttendance: React.FC = () => {
   const fetchMonthlySummary = async () => {
     setLoadingSummary(true);
     try {
-      const res = await fetch(`http://localhost:3000/api/hr/attendance/monthly-summary?month=${selectedMonth}&year=${selectedYear}`);
+      const res = await fetch(`/api/hr/attendance/monthly-summary?month=${selectedMonth}&year=${selectedYear}`);
       if (res.ok) {
         setSummaryList(await res.json());
       }
@@ -104,7 +104,7 @@ const EmployeeAttendance: React.FC = () => {
 
   const handleSaveAttendance = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/hr/attendance', {
+      const res = await fetch('/api/hr/attendance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -81,6 +81,13 @@ router.post('/adjust', async (req, res) => {
     }
 
     const adjQty = Number(quantity);
+    if (!isFinite(adjQty) || adjQty === 0) {
+      return res.status(400).json({ error: 'Enter the quantity to add (e.g. 10) or remove (e.g. -5).' });
+    }
+    const settings = await prisma.storeSettings.findFirst({ where: { companyId: getTenantCompanyId(req) ?? null } });
+    if (!settings?.allowNegativeStock && Number(product.currentStock || 0) + adjQty < 0) {
+      return res.status(400).json({ error: `Cannot remove ${Math.abs(adjQty)} pcs: only ${product.currentStock} pcs of "${product.productName}" are in stock.` });
+    }
 
     const updated = await prisma.productRec.update({
       where: { id: product.id },

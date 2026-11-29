@@ -49,7 +49,7 @@ router.post('/extend', authenticate, requireSuperAdmin, async (req, res) => {
     }
 
     // Must be admin or have admin role
-    const isMaster = adminUser.isAdmin || adminUser.username === 'admin';
+    const isMaster = adminUser.role === 'SUPER_ADMIN';
     if (!isMaster) {
       return res.status(403).json({ error: 'Access Denied: Only Super Administrators can renew or bypass licenses.' });
     }

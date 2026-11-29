@@ -4,14 +4,30 @@ import path from 'path';
 import { runDatabaseBackup } from '../scripts/backup';
 import { authenticate, requireSuperAdmin, AuthenticatedRequest } from '../middleware/auth';
 import { BACKUPS_DIR } from '../utils/paths';
+import prisma from '../db';
 
 const router = Router();
 
-// Backups contain the WHOLE database (every tenant), so only the software
-// supplier (Super Admin) may list, create or download them. A store admin
-// must never be able to exfiltrate other stores' data this way.
+// Backups contain the WHOLE database (every tenant). The software supplier
+// (Super Admin) may always use them. A store's own admin may use them only
+// when this installation holds that one store and no other (the normal
+// client install), because then the whole database is that store's own data.
+// With two or more stores, store admins are refused, so no store can ever
+// download another store's data.
 router.use(authenticate);
-router.use(requireSuperAdmin);
+router.use(async (req: AuthenticatedRequest, res, next) => {
+  try {
+    if (req.user?.role === 'SUPER_ADMIN') return next();
+    const isStoreAdmin = req.user?.role === 'ADMIN' || req.user?.isAdmin === true;
+    if (isStoreAdmin && req.user?.companyId) {
+      const stores = await prisma.company.findMany({ where: { employees: { some: {} } }, select: { id: true } });
+      if (stores.length === 1 && stores[0].id === req.user.companyId) return next();
+    }
+    return requireSuperAdmin(req, res, next);
+  } catch (e) {
+    return res.status(500).json({ error: 'Failed to check backup permission' });
+  }
+});
 
 // GET /api/backup/list - List all local backup files
 router.get('/list', async (req: AuthenticatedRequest, res) => {

@@ -7,6 +7,7 @@ const prisma = new PrismaClient();
 const JWT_SECRET = process.env.JWT_SECRET || 'wholesale_pos_super_secret_jwt_key_2026';
 
 let adminToken: string;
+let storeId: number;
 
 beforeAll(async () => {
   // Clear tables in proper FK order
@@ -28,13 +29,14 @@ beforeAll(async () => {
   await prisma.finHead.deleteMany({});
   await prisma.pCat.deleteMany({});
   
-  let emp = await prisma.employeeRec.findFirst();
-  if (!emp) {
-    emp = await prisma.employeeRec.create({
-      data: { name: 'Golden Salesman', baseSalary: 50000 }
-    });
-  }
-  adminToken = jwt.sign({ id: emp.id, username: 'admin', role: 'SUPER_ADMIN' }, JWT_SECRET);
+  // Store data is entered by a STORE admin. (The Super Admin only manages
+  // stores and licences and is blocked from store-data APIs.)
+  const store = await prisma.company.create({ data: { name: `Golden Store ${Date.now()}` } });
+  storeId = store.id;
+  const emp = await prisma.employeeRec.create({
+    data: { name: 'Golden Store Admin', baseSalary: 50000, companyId: store.id, role: 'ADMIN', isAdmin: true }
+  });
+  adminToken = jwt.sign({ id: emp.id, username: 'golden_admin', role: 'ADMIN', isAdmin: true, companyId: store.id }, JWT_SECRET);
 
   let revGroup = await prisma.finHeadMainGroup.findFirst({ where: { name: 'Revenue' } });
   if (!revGroup) revGroup = await prisma.finHeadMainGroup.create({ data: { name: 'Revenue' } });
@@ -80,7 +82,8 @@ describe('Golden Path Ledger Sync', () => {
         productName: 'Golden Product',
         pCatId: categoryId,
         currentStock: 100,
-        retailPrice: 10
+        retailPrice: 10,
+        companyId: storeId
       }
     });
     expect(prod.id).toBeDefined();

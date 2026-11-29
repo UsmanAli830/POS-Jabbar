@@ -5,6 +5,8 @@ import TimeclockModal from '../components/TimeclockModal';
 import Receipt from '../components/Receipt';
 import InvoiceDetailsModal from '../components/InvoiceDetailsModal';
 import ReceiptModal from '../components/ReceiptModal';
+import AutoPrintToggle from '../components/AutoPrintToggle';
+import { nameWithColour } from '../utils/colour';
 import type { ReceiptType, ReceiptData } from '../components/ReceiptDocument';
 import { useSettings } from '../context/SettingsContext';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
@@ -50,7 +52,7 @@ type CartItem = Product & {
 
 const POSRegister: React.FC = () => {
   const { token, user, hasPermission } = useAuth();
-  const canEditBills = Boolean(user?.isAdmin || user?.role === 'ADMIN' || user?.username === 'admin' || hasPermission('pos:edit') || hasPermission('allow-bill-editing'));
+  const canEditBills = Boolean(user?.isAdmin || user?.role === 'ADMIN' || hasPermission('pos:edit') || hasPermission('allow-bill-editing'));
   // Master & Core State
   const [products, setProducts] = useState<Product[]>([]);
   const [productSearchQuery, setProductSearchQuery] = useState('');
@@ -131,7 +133,7 @@ const POSRegister: React.FC = () => {
   const { settings } = useSettings();
   const allowNegativeStock = settings?.allowNegativeStock ?? false;
   const [printData, setPrintData] = useState<any>(null);
-  const [receiptModal, setReceiptModal] = useState<{ isOpen: boolean; type: ReceiptType; data: ReceiptData }>({ isOpen: false, type: 'sale', data: {} });
+  const [receiptModal, setReceiptModal] = useState<{ isOpen: boolean; type: ReceiptType; data: ReceiptData; autoPrint?: boolean }>({ isOpen: false, type: 'sale', data: {} });
 
   // Estimates / Quotations — saved quotes that never touch stock or ledgers.
   const [loadedEstimate, setLoadedEstimate] = useState<{ id: number; label: string } | null>(null);
@@ -171,9 +173,10 @@ const POSRegister: React.FC = () => {
   // Hardware Barcode Scanner integration
   const handleBarcodeScan = async (scannedBarcode: string) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/products/search?barcode=${encodeURIComponent(scannedBarcode)}`);
+      const res = await fetch(`/api/products/search?barcode=${encodeURIComponent(scannedBarcode)}`);
       if (res.ok) {
-        const prod = await res.json();
+        const raw = await res.json();
+        const prod = { ...raw, baseName: raw.productName, productName: nameWithColour(raw) };
         addProductToCart(prod);
         playBeep();
         showScanToast(`Scanned: ${prod.productName}`, 'success');
@@ -200,7 +203,7 @@ const POSRegister: React.FC = () => {
 
   const fetchPromotions = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/promotions');
+      const res = await fetch('/api/promotions');
       if (res.ok) {
         const data = await res.json();
         setActivePromotions(data.filter((p: any) => p.isActive && !p.isExpired));
@@ -277,7 +280,7 @@ const POSRegister: React.FC = () => {
 
   const fetchCustomerLocations = async (id: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/customers/${id}/locations`);
+      const res = await fetch(`/api/customers/${id}/locations`);
       if (res.ok) {
         const data = await res.json();
         setCustomerLocations(data);
@@ -310,7 +313,7 @@ const POSRegister: React.FC = () => {
     }
 
     try {
-      let url = `http://localhost:3000/api/sales/customer-product-history?customerId=${customerId}`;
+      let url = `/api/sales/customer-product-history?customerId=${customerId}`;
       if (historyMode === 'CUSTOMER_PRODUCT' && selectedCartProduct) {
         url += `&productId=${selectedCartProduct.id}`;
       }
@@ -341,8 +344,9 @@ const POSRegister: React.FC = () => {
 
   const fetchProducts = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/products');
-      if (res.ok) setProducts(await res.json());
+      const res = await fetch('/api/products');
+      // Show each colour variant as "Name (Colour)" in the list, cart and receipt.
+      if (res.ok) setProducts((await res.json()).map((p: any) => ({ ...p, baseName: p.productName, productName: nameWithColour(p) })));
     } catch (e) {
       console.error('Failed to fetch products', e);
     }
@@ -350,7 +354,7 @@ const POSRegister: React.FC = () => {
 
   const fetchCustomers = async (autoSelectId?: number) => {
     try {
-      const res = await fetch('http://localhost:3000/api/customers');
+      const res = await fetch('/api/customers');
       if (res.ok) {
         const data = await res.json();
         setCustomers(data);
@@ -363,7 +367,7 @@ const POSRegister: React.FC = () => {
 
   const fetchCustomerBalance = async (id: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/customers/${id}/balance`);
+      const res = await fetch(`/api/customers/${id}/balance`);
       if (res.ok) {
         const data = await res.json();
         setCustomerBalance(data.balance);
@@ -374,7 +378,7 @@ const POSRegister: React.FC = () => {
   };
   const fetchNextInvoiceNumber = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/sales/next-invoice-number');
+      const res = await fetch('/api/sales/next-invoice-number');
       if (res.ok) {
         const data = await res.json();
         if (data.nextInvoiceNumber) {
@@ -394,7 +398,7 @@ const POSRegister: React.FC = () => {
     }
 
     try {
-      const res = await fetch(`http://localhost:3000/api/sales/lookup?refNo=${encodeURIComponent(q)}`, {
+      const res = await fetch(`/api/sales/lookup?refNo=${encodeURIComponent(q)}`, {
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }
       });
 
@@ -452,7 +456,7 @@ const POSRegister: React.FC = () => {
             id: Number(d?.productRecId || matchedProd?.id || d?.id || 0),
             productCode: String(d?.productCode || d?.productRec?.productCode || matchedProd?.productCode || ''),
             barCode: String(d?.barCode || d?.productRec?.barCode || matchedProd?.barCode || ''),
-            productName: String(d?.productName || d?.productRec?.productName || matchedProd?.productName || ("Product #" + (d?.productRecId || d?.id || ''))),
+            productName: String(matchedProd?.productName || d?.productName || d?.productRec?.productName || ("Product #" + (d?.productRecId || d?.id || ''))),
             salePrice: rate,
             costPrice: Number(d?.productRec?.costPrice || matchedProd?.costPrice || 0),
             packSize: packSize,
@@ -469,8 +473,13 @@ const POSRegister: React.FC = () => {
             grossAmount: grossAmount,
             discountAmount: discountAmount,
             netAmount: netAmount,
-            discountOrder: d?.discountOrder || null
-          };
+            discountOrder: d?.discountOrder || null,
+            // Keep the line's unit: editing must not turn cartons into pieces.
+            unitType: d?.unitType === 'CARTON' ? 'CARTON' : 'PIECE',
+            cartonQty: d?.unitType === 'CARTON' ? qty : 0,
+            priceMode: 'RETAIL',
+            pcsPerCarton: Number(d?.pcsPerCarton || matchedProd?.pcsPerCarton || 1)
+          } as unknown as CartItem;
         });
 
         setCart(mappedCart);
@@ -509,13 +518,15 @@ const POSRegister: React.FC = () => {
   const fetchMasterData = async () => {
     try {
       fetchNextInvoiceNumber();
-      const res = await fetch('http://localhost:3000/api/finance/heads');
+      // Only cash/bank accounts can receive money; "Cash in Till" is the default.
+      const res = await fetch('/api/finance/cash-accounts');
       if (res.ok) {
         const heads = await res.json();
         setFinHeads(heads);
-        if (heads.length > 0 && !finHeadId) setFinHeadId(heads[0].id);
+        const def = heads.find((h: any) => h.isDefault) || heads[0];
+        if (def && !finHeadId) setFinHeadId(def.id);
       }
-      const mRes = await fetch('http://localhost:3000/api/master-data');
+      const mRes = await fetch('/api/master-data');
       if (mRes.ok) {
         const data = await mRes.json();
         setEmployees(data.employees || []);
@@ -529,7 +540,7 @@ const POSRegister: React.FC = () => {
     e.preventDefault();
     if (!newFinHeadName.trim()) return;
     try {
-      const res = await fetch('http://localhost:3000/api/finance/heads', {
+      const res = await fetch('/api/finance/heads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -576,28 +587,6 @@ const POSRegister: React.FC = () => {
     ).slice(0, 15);
   }, [products, autocompleteText]);
 
-  // Chart of Accounts Grouping
-  const groupedFinHeads = useMemo(() => {
-    const groups: Record<string, any[]> = {
-      'Asset': [],
-      'Liability': [],
-      'Equity': [],
-      'Income': [],
-      'Expense': [],
-      'Other': []
-    };
-
-    finHeads.forEach(fh => {
-      const groupName = fh.finHeadMainGroup?.name || 'Other';
-      if (groups[groupName]) {
-        groups[groupName].push(fh);
-      } else {
-        groups['Other'].push(fh);
-      }
-    });
-
-    return groups;
-  }, [finHeads]);
 
   const getProductRate = (prod: any, unitType: 'PIECE' | 'CARTON', mode: 'RETAIL' | 'WHOLESALE') => {
     const pcs = Math.max(1, Number(prod.pcsPerCarton || 1));
@@ -1046,6 +1035,9 @@ const POSRegister: React.FC = () => {
         customerLocationIds: selectedLocationIds,
         subtotal: grossTotal,
         discountAmount: itemDiscountsTotal + (eligibleAmount - netValue),
+        // Sent separately so the server can compute the exact same total.
+        billDiscount: Math.max(0, eligibleAmount - netValue),
+        expenseAmount: Number(expense) || 0,
         taxAmount: 0,
         isDelivery,
         driverName: isDelivery ? driverName : undefined,
@@ -1068,8 +1060,8 @@ const POSRegister: React.FC = () => {
       };
 
       const url = editingSaleId
-        ? `http://localhost:3000/api/sales/${editingSaleId}`
-        : 'http://localhost:3000/api/sales';
+        ? `/api/sales/${editingSaleId}`
+        : '/api/sales';
 
       const method = editingSaleId ? 'PUT' : 'POST';
 
@@ -1099,6 +1091,7 @@ const POSRegister: React.FC = () => {
         // Auto-Popup Receipt Modal with real database ID & history logs
         setReceiptModal({
           isOpen: true,
+          autoPrint: Boolean(settings?.autoPrint),
           type: 'sale',
           data: {
             invoiceNumber: finalInvNumber,
@@ -1127,14 +1120,21 @@ const POSRegister: React.FC = () => {
               cashDisc: item.cashDiscount || 0,
               netAmount: item.netAmount
             })),
-            grossAmount: grossTotal,
-            totalDiscount: itemDiscountsTotal + (eligibleAmount - netValue),
+            // Amounts come from the SAVED bill (the server is the source of truth,
+            // e.g. it applies automatic promotions), so the receipt always
+            // matches the invoice, the customer's balance and the reports.
+            grossAmount: saleData.grossAmount !== undefined ? Number(saleData.grossAmount) : grossTotal + itemDiscountsTotal,
+            totalDiscount: saleData.discountAmount !== undefined
+              ? Math.max(0, Number(saleData.grossAmount || 0) - (Number(saleData.totalAmount || 0) - delChargesVal - labChargesVal - (Number(expense) || 0)))
+              : itemDiscountsTotal + (eligibleAmount - netValue),
             deliveryCharges: delChargesVal,
             labourCharges: labChargesVal,
-            netPayable: totalAmount,
-            amountReceived: Number(cashPaid) || totalAmount,
-            changeReturn: changeDue > 0 ? changeDue : 0,
-            balanceDue: isCreditSale ? Math.max(0, totalAmount - (Number(cashPaid) || 0)) : 0,
+            netPayable: saleData.totalAmount !== undefined ? Number(saleData.totalAmount) : totalAmount,
+            amountReceived: isCreditSale
+              ? Number(saleData.paymentReceived ?? cashPaid) || 0
+              : (Number(paymentReceived) || Number(saleData.totalAmount ?? totalAmount)),
+            changeReturn: !isCreditSale && changeDue > 0 ? changeDue : 0,
+            balanceDue: saleData.balanceDue !== undefined ? Number(saleData.balanceDue) : (isCreditSale ? Math.max(0, totalAmount - (Number(cashPaid) || 0)) : 0),
             storeName: settings?.storeName || 'Ammad Sanitary',
             storeAddress: settings?.storeAddress || 'Main Wholesale Market, G.T. Road',
             receiptFooter: settings?.receiptFooter || 'Thank you for your business! — Ammad Sanitary',
@@ -1148,7 +1148,7 @@ const POSRegister: React.FC = () => {
         // The sale itself already succeeded, so a failure here only warns.
         if (loadedEstimate && !editingSaleId) {
           try {
-            const convRes = await fetch(`http://localhost:3000/api/estimates/${loadedEstimate.id}/mark-converted`, {
+            const convRes = await fetch(`/api/estimates/${loadedEstimate.id}/mark-converted`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
               body: JSON.stringify({ saleId: saleData.id })
@@ -1179,6 +1179,35 @@ const POSRegister: React.FC = () => {
     } catch (e) {
       console.error(e);
       alert('Network error while completing transaction.');
+    } finally {
+      setIsCheckingOut(false);
+    }
+  };
+
+  /** Cancels (deletes) the loaded bill: stock is returned and its ledger
+   *  entries are removed. A copy is kept by the server. */
+  const handleCancelBill = async () => {
+    if (!editingSaleId) return;
+    const reason = window.prompt('Cancel this bill completely? Stock will go back and its amounts will be removed from the accounts. Reason (optional):', '');
+    if (reason === null) return;
+    setIsCheckingOut(true);
+    try {
+      const res = await fetch(`/api/sales/${editingSaleId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason })
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert('Could not cancel the bill: ' + (body.error || `server error ${res.status}`));
+        return;
+      }
+      showScanToast(`Bill ${body.cancelled || ''} cancelled. Stock and accounts updated.`, 'success');
+      handleResetForm();
+      fetchCustomers();
+      fetchProducts();
+    } catch {
+      alert('Could not cancel the bill: the server could not be reached.');
     } finally {
       setIsCheckingOut(false);
     }
@@ -1246,8 +1275,8 @@ const POSRegister: React.FC = () => {
         validUntil: validUntil.toISOString()
       };
       const url = loadedEstimate
-        ? `http://localhost:3000/api/estimates/${loadedEstimate.id}`
-        : 'http://localhost:3000/api/estimates';
+        ? `/api/estimates/${loadedEstimate.id}`
+        : '/api/estimates';
       const res = await fetch(url, {
         method: loadedEstimate ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -1275,7 +1304,7 @@ const POSRegister: React.FC = () => {
       const params = new URLSearchParams();
       if (status) params.set('status', status);
       if (q.trim()) params.set('q', q.trim());
-      const res = await fetch(`http://localhost:3000/api/estimates?${params.toString()}`, {
+      const res = await fetch(`/api/estimates?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.ok) setEstimatesList(await res.json());
@@ -1292,7 +1321,7 @@ const POSRegister: React.FC = () => {
   };
 
   const fetchEstimateById = async (id: number) => {
-    const res = await fetch(`http://localhost:3000/api/estimates/${id}`, {
+    const res = await fetch(`/api/estimates/${id}`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const data = await res.json().catch(() => ({}));
@@ -1381,7 +1410,7 @@ const POSRegister: React.FC = () => {
   const handleCancelEstimate = async (id: number, label: string) => {
     if (!window.confirm(`Cancel ${label}? It will stay in the list as Cancelled.`)) return;
     try {
-      const res = await fetch(`http://localhost:3000/api/estimates/${id}/cancel`, {
+      const res = await fetch(`/api/estimates/${id}/cancel`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -1400,13 +1429,13 @@ const POSRegister: React.FC = () => {
   const handleCreateCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch('http://localhost:3000/api/customers', {
+      const res = await fetch('/api/customers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: newCustomer.name,
+          custName: newCustomer.name,
           phone: newCustomer.phone,
-          initialBalance: newCustomer.initialBalance ? Number(newCustomer.initialBalance) : 0
+          openingBalance: newCustomer.initialBalance ? Number(newCustomer.initialBalance) : 0
         })
       });
       if (res.ok) {
@@ -1414,9 +1443,13 @@ const POSRegister: React.FC = () => {
         setShowAddCustomerModal(false);
         setNewCustomer({ name: '', phone: '', initialBalance: '' });
         fetchCustomers(data.id);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert('Could not add customer: ' + (err.error || `server error ${res.status}`));
       }
     } catch (e) {
       console.error(e);
+      alert('Could not add customer: the server could not be reached.');
     }
   };
 
@@ -1790,7 +1823,7 @@ const POSRegister: React.FC = () => {
                 <tr>
                   <th style={{ padding: '6px 4px', width: '35px', textAlign: 'center', borderRight: '1px solid #334155' }}>Sr#</th>
                   <th style={{ padding: '6px 6px', width: '90px', borderRight: '1px solid #334155' }}>Bar Code</th>
-                  <th style={{ padding: '6px 6px', borderRight: '1px solid #334155' }}>Item Name (Search / Select)</th>
+                  <th style={{ padding: '6px 6px', borderRight: '1px solid #334155', minWidth: '220px' }}>Item Name (Search / Select)</th>
                   <th style={{ padding: '6px 4px', width: '65px', textAlign: 'center', borderRight: '1px solid #334155' }}>Unit</th>
                   <th style={{ padding: '6px 4px', width: '55px', textAlign: 'center', borderRight: '1px solid #334155' }}>Qty</th>
                   <th style={{ padding: '6px 4px', width: '55px', textAlign: 'center', borderRight: '1px solid #334155' }}>Total Qty</th>
@@ -2322,7 +2355,7 @@ const POSRegister: React.FC = () => {
             {/* FINANCIAL HEAD DROPDOWN */}
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1px' }}>
-                <label style={{ fontSize: '9px', fontWeight: 700, color: '#334155' }}>Financial Head</label>
+                <label style={{ fontSize: '9px', fontWeight: 700, color: '#334155' }}>Money Received Into</label>
                 <button onClick={() => setShowAddFinHeadModal(true)} style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '8px', fontWeight: 700, cursor: 'pointer', padding: 0 }}>
                   + New
                 </button>
@@ -2332,16 +2365,9 @@ const POSRegister: React.FC = () => {
                 onChange={e => setFinHeadId(e.target.value === '' ? '' : Number(e.target.value))}
                 style={{ width: '100%', height: '22px', padding: '1px 4px', fontSize: '10px', fontWeight: 600, border: '1px solid #cbd5e1', borderRadius: '2px', outline: 'none' }}
               >
-                {Object.entries(groupedFinHeads).map(([groupName, heads]) => {
-                  if (heads.length === 0) return null;
-                  return (
-                    <optgroup key={groupName} label={`--- ${groupName.toUpperCase()} ---`}>
-                      {heads.map(fh => (
-                        <option key={fh.id} value={fh.id}>{fh.name}</option>
-                      ))}
-                    </optgroup>
-                  );
-                })}
+                {finHeads.map(fh => (
+                  <option key={fh.id} value={fh.id}>{fh.name}</option>
+                ))}
               </select>
             </div>
 
@@ -2396,6 +2422,9 @@ const POSRegister: React.FC = () => {
 
           {/* ACTION BUTTONS */}
           <div style={{ padding: '6px 8px', background: '#f1f5f9', borderTop: '1px solid #cbd5e1', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <AutoPrintToggle compact />
+            </div>
             {editingSaleId ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <button
@@ -2442,6 +2471,18 @@ const POSRegister: React.FC = () => {
                   }}
                 >
                   <X size={14} /> CANCEL EDIT
+                </button>
+                <button
+                  onClick={handleCancelBill}
+                  disabled={isCheckingOut || !canEditBills}
+                  title="Cancel this bill completely: stock goes back and its amounts are removed from the accounts"
+                  style={{
+                    background: '#ffffff', color: '#b91c1c', fontWeight: 800, fontSize: '12px', padding: '7px 12px',
+                    borderRadius: '6px', border: '1px solid #fca5a5', cursor: !canEditBills ? 'not-allowed' : 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'
+                  }}
+                >
+                  <Trash2 size={14} /> CANCEL THIS BILL
                 </button>
               </div>
             ) : (
@@ -2807,6 +2848,7 @@ const POSRegister: React.FC = () => {
         onClose={() => setReceiptModal(prev => ({ ...prev, isOpen: false }))}
         type={receiptModal.type}
         data={receiptModal.data}
+        autoPrint={receiptModal.autoPrint}
       />
 
     </div>

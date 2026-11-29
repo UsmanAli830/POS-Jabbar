@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../db';
 import { getTenantFilter, getTenantCompanyId } from '../middleware/auth';
+import { systemHead, isCashAccount, HEADS } from '../services/ledger';
 
 const router = Router();
 
@@ -70,6 +71,20 @@ router.get('/heads', async (req, res) => {
   }
 });
 
+// GET cash & bank accounts only (for "money received into / paid from"
+// dropdowns). "Cash in Till" always exists and comes first.
+router.get('/cash-accounts', async (req, res) => {
+  try {
+    const till = await prisma.$transaction(tx => systemHead(tx, HEADS.CASH));
+    const heads = await prisma.finHead.findMany({ include: { finHeadMainGroup: true }, orderBy: { name: 'asc' } });
+    const list = heads.filter(isCashAccount).sort((a, b) => (a.id === till ? -1 : b.id === till ? 1 : a.name.localeCompare(b.name)));
+    res.json(list.map(h => ({ id: h.id, name: h.name, isDefault: h.id === till })));
+  } catch (error: any) {
+    console.error('[finance] cash accounts failed:', error);
+    res.status(500).json({ error: 'Failed to fetch cash accounts' });
+  }
+});
+
 // POST create new Financial Head
 router.post('/heads', async (req, res) => {
   try {
@@ -123,8 +138,8 @@ router.get('/ledger', async (req, res) => {
 
     // Filter by Customer (Resolves to their FinHead)
     if (customerId) {
-      const customer = await prisma.customerRec.findUnique({
-        where: { id: Number(customerId) },
+      const customer = await prisma.customerRec.findFirst({
+      where: { id: Number(customerId), ...getTenantFilter(req) },
         include: { finHead: true }
       });
       if (customer?.finHead) {
@@ -136,8 +151,8 @@ router.get('/ledger', async (req, res) => {
 
     // Filter by Vendor (Resolves to their FinHead)
     if (vendorId) {
-      const vendor = await prisma.sellerRec.findUnique({
-        where: { id: Number(vendorId) },
+      const vendor = await prisma.sellerRec.findFirst({
+      where: { id: Number(vendorId), ...getTenantFilter(req) },
         include: { finHead: true }
       });
       if (vendor?.finHead) {
@@ -190,7 +205,7 @@ router.get('/balances/customers', async (req, res) => {
     });
 
     const balances = await Promise.all(customers.map(async (customer) => {
-      if (!customer.finHead) return { ...customer, balance: 0 };
+      if (!customer.finHead) return { id: customer.id, custName: customer.custName, phone: customer.phone, balance: customer.openingBalance || 0 };
       
       const aggregate = await prisma.cashFlowDTL.groupBy({
         by: ['transactionType'],
@@ -210,7 +225,7 @@ router.get('/balances/customers', async (req, res) => {
         id: customer.id,
         custName: customer.custName,
         phone: customer.phone,
-        balance: debit - credit
+        balance: (customer.openingBalance || 0) + debit - credit
       };
     }));
 
@@ -224,11 +239,12 @@ router.get('/balances/customers', async (req, res) => {
 router.get('/balances/vendors', async (req, res) => {
   try {
     const vendors = await prisma.sellerRec.findMany({
+      where: getTenantFilter(req),
       include: { finHead: true }
     });
 
     const balances = await Promise.all(vendors.map(async (vendor) => {
-      if (!vendor.finHead) return { ...vendor, balance: 0 };
+      if (!vendor.finHead) return { ...vendor, balance: vendor.openingBalance || 0 };
       
       const aggregate = await prisma.cashFlowDTL.groupBy({
         by: ['transactionType'],
@@ -247,7 +263,7 @@ router.get('/balances/vendors', async (req, res) => {
       return {
         id: vendor.id,
         companyName: vendor.companyName,
-        balance: credit - debit
+        balance: (vendor.openingBalance || 0) + credit - debit
       };
     }));
 

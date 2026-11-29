@@ -28,7 +28,7 @@ const CashRecovery: React.FC = () => {
 
   const fetchCustomers = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/customers');
+      const res = await fetch('/api/customers');
       if (res.ok) setCustomers(await res.json());
     } catch (e) {
       console.error(e);
@@ -37,7 +37,7 @@ const CashRecovery: React.FC = () => {
 
   const fetchBalance = async (id: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/customers/${id}/balance`);
+      const res = await fetch(`/api/customers/${id}/balance`);
       if (res.ok) {
         const data = await res.json();
         setCustomerBalance(data.balance);
@@ -56,7 +56,7 @@ const CashRecovery: React.FC = () => {
     }
 
     try {
-      const res = await fetch('http://localhost:3000/api/payments/receive', {
+      const res = await fetch('/api/payments/receive', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

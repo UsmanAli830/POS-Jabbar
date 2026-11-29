@@ -1,4 +1,6 @@
-import React, { forwardRef } from 'react';
+import React, { forwardRef, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useSettings, type ReceiptPageSize } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
 
 export type ReceiptType = 'sale' | 'estimate' | 'purchase' | 'sales-return' | 'purchase-return' | 'payment' | 'salary';
 
@@ -59,6 +61,7 @@ export type ReceiptData = {
   purchaseInvoiceNumber?: string;
   invoiceNo?: string;
   paymentTerms?: string;
+  freightCharges?: number;
 
   // Returns
   originalInvoiceNumber?: string;
@@ -122,7 +125,22 @@ export type ReturnReceiptItem = {
 type ReceiptDocumentProps = {
   type: ReceiptType;
   data: ReceiptData;
+  /** Paper size; defaults to the store's setting (Settings > Printing). */
+  pageSize?: ReceiptPageSize;
 };
+
+/** Paper sizes: on-screen width, print page size and margins. */
+export const PAGE_SIZES: Record<ReceiptPageSize, { width: string; page: string; margin: string; thermal: boolean }> = {
+  '58mm': { width: '58mm', page: '58mm auto', margin: '0', thermal: true },
+  '80mm': { width: '80mm', page: '80mm auto', margin: '0', thermal: true },
+  'A5': { width: '148mm', page: 'A5 portrait', margin: '8mm', thermal: false },
+  'A4': { width: '210mm', page: 'A4 portrait', margin: '10mm', thermal: false },
+  'Letter': { width: '8.5in', page: 'letter portrait', margin: '10mm', thermal: false },
+};
+
+// Sample names older screens used when the store's settings had not loaded.
+const SAMPLE_NAMES = /^(ammad sanitary|ali sanitary store|wholesale erp|store erp)$/i;
+const SAMPLE_ADDRESS = /^(main wholesale market, g\.t\. road|main wholesale & retail market)$/i;
 
 const RECEIPT_COLORS: Record<ReceiptType, { bg: string; accent: string; label: string }> = {
   'sale':            { bg: '#ecfdf5', accent: '#059669', label: 'Sales Invoice' },
@@ -218,24 +236,24 @@ const SaleReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
     <table style={s.table}>
       <thead>
         <tr>
-          <th style={s.th}>Sr#</th>
+          <th data-opt="1" style={s.th}>Sr#</th>
           <th style={s.th}>Item Description</th>
           <th style={s.thRight}>Qty</th>
           <th style={s.thRight}>Rate</th>
-          <th style={s.thRight}>Disc%</th>
-          <th style={s.thRight}>Cash Disc</th>
+          <th data-opt="1" style={s.thRight}>Disc%</th>
+          <th data-opt="1" style={s.thRight}>Cash Disc</th>
           <th style={s.thRight}>Net Amt</th>
         </tr>
       </thead>
       <tbody>
         {(d.items || []).map((item, i) => (
           <tr key={i} style={{ pageBreakInside: 'avoid' }}>
-            <td style={s.td}>{item.sr || i + 1}</td>
+            <td data-opt="1" style={s.td}>{item.sr || i + 1}</td>
             <td style={s.td}>{item.name} {item.unitType === 'CARTON' ? '(Carton)' : ''}</td>
             <td style={s.tdRight}>{item.qty} {item.unitType === 'CARTON' ? 'Ctn' : 'Pcs'}</td>
             <td style={s.tdRight}>{fmt(item.rate ?? item.price)}</td>
-            <td style={s.tdRight}>{item.discPercent ?? 0}%</td>
-            <td style={s.tdRight}>{fmt(item.cashDisc ?? item.cashDiscount ?? 0)}</td>
+            <td data-opt="1" style={s.tdRight}>{item.discPercent ?? 0}%</td>
+            <td data-opt="1" style={s.tdRight}>{fmt(item.cashDisc ?? item.cashDiscount ?? 0)}</td>
             <td style={s.tdRight}>{fmt(item.netAmount)}</td>
           </tr>
         ))}
@@ -252,7 +270,7 @@ const SaleReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
     {(d.labourCharges ?? 0) > 0 && (
       <div style={s.totalRow}><span style={s.totalLabel}>Labour / Handling Charges</span><span style={{ ...s.totalValue, color: '#0284c7' }}>+{fmt(d.labourCharges)}</span></div>
     )}
-    <div style={s.grandTotal}><span>Net Payable</span><span>{fmt(d.netPayable)}</span></div>
+    <div className="rcpt-grand" style={s.grandTotal}><span>Net Payable</span><span>{fmt(d.netPayable)}</span></div>
     {d.amountReceived !== undefined && <div style={s.totalRow}><span style={s.totalLabel}>Cash Received</span><span style={s.totalValue}>{fmt(d.amountReceived)}</span></div>}
     {(d.changeReturn ?? 0) > 0 && <div style={s.totalRow}><span style={s.totalLabel}>Change Returned</span><span style={{ ...s.totalValue, color: '#16a34a' }}>{fmt(d.changeReturn)}</span></div>}
     {(d.balanceDue ?? 0) > 0 && <div style={s.totalRow}><span style={s.totalLabel}>Current Bill Balance Due</span><span style={{ ...s.totalValue, color: '#dc2626' }}>{fmt(d.balanceDue)}</span></div>}
@@ -309,6 +327,7 @@ const PurchaseReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
     <MetaRow label="PO / GRN #" value={d.purchaseInvoiceNumber || d.invoiceNumber} />
     <MetaRow label="Date & Time" value={formatDateTimeWithSeconds(d.date)} />
     <MetaRow label="Supplier / Vendor" value={d.vendorName} />
+    {d.invoiceNo && <MetaRow label="Vendor Invoice #" value={d.invoiceNo} />}
     {d.vendorLocation && <MetaRow label="Supplier Location" value={d.vendorLocation} />}
     {d.supplyDate && <MetaRow label="Supply Date" value={formatDateTimeWithSeconds(d.supplyDate)} />}
     <MetaRow label="Payment Terms" value={d.paymentTerms || d.paymentMethod || 'Credit Account'} />
@@ -316,27 +335,38 @@ const PurchaseReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
     <table style={s.table}>
       <thead>
         <tr>
-          <th style={s.th}>Sr#</th>
+          <th data-opt="1" style={s.th}>Sr#</th>
           <th style={s.th}>Product / Item</th>
-          <th style={s.thRight}>Received Qty</th>
+          <th style={s.thRight}>Qty</th>
           <th style={s.thRight}>Cost Price</th>
+          <th data-opt="1" style={s.thRight}>Disc%</th>
           <th style={s.thRight}>Line Total</th>
         </tr>
       </thead>
       <tbody>
         {(d.items || []).map((item, i) => (
           <tr key={i} style={{ pageBreakInside: 'avoid' }}>
-            <td style={s.td}>{item.sr || i + 1}</td>
+            <td data-opt="1" style={s.td}>{item.sr || i + 1}</td>
             <td style={s.td}>{item.name}</td>
-            <td style={s.tdRight}>{item.qty}</td>
+            <td style={s.tdRight}>{item.qty} {item.unitType === 'CARTON' ? 'Ctn' : 'Pcs'}</td>
             <td style={s.tdRight}>{fmt(item.rate ?? item.price)}</td>
+            <td data-opt="1" style={s.tdRight}>{item.discPercent ?? 0}%</td>
             <td style={s.tdRight}>{fmt(item.netAmount)}</td>
           </tr>
         ))}
       </tbody>
     </table>
     <div style={s.sep} />
-    <div style={s.grandTotal}><span>Total Order Value</span><span>{fmt(d.netPayable || d.grossAmount)}</span></div>
+    {d.grossAmount !== undefined && (d.totalDiscount ?? 0) + (d.freightCharges ?? 0) > 0 && (
+      <div style={s.totalRow}><span style={s.totalLabel}>Gross Amount</span><span style={s.totalValue}>{fmt(d.grossAmount)}</span></div>
+    )}
+    {(d.totalDiscount ?? 0) > 0 && (
+      <div style={s.totalRow}><span style={s.totalLabel}>Discounts</span><span style={{ ...s.totalValue, color: '#dc2626' }}>-{fmt(d.totalDiscount)}</span></div>
+    )}
+    {(d.freightCharges ?? 0) > 0 && (
+      <div style={s.totalRow}><span style={s.totalLabel}>Freight / Other Charges</span><span style={{ ...s.totalValue, color: '#0284c7' }}>+{fmt(d.freightCharges)}</span></div>
+    )}
+    <div className="rcpt-grand" style={s.grandTotal}><span>Total Order Value</span><span>{fmt(d.netPayable || d.grossAmount)}</span></div>
     {d.amountPaid !== undefined && (
       <div style={s.totalRow}>
         <span style={s.totalLabel}>Cash Paid to Vendor</span>
@@ -370,7 +400,7 @@ const SalesReturnReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
     <table style={s.table}>
       <thead>
         <tr>
-          <th style={s.th}>Sr#</th>
+          <th data-opt="1" style={s.th}>Sr#</th>
           <th style={s.th}>Returned Item</th>
           <th style={s.thRight}>Return Qty</th>
           <th style={s.thRight}>Refund Value</th>
@@ -379,7 +409,7 @@ const SalesReturnReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
       <tbody>
         {(d.returnItems || []).map((item, i) => (
           <tr key={i} style={{ pageBreakInside: 'avoid' }}>
-            <td style={s.td}>{item.sr || i + 1}</td>
+            <td data-opt="1" style={s.td}>{item.sr || i + 1}</td>
             <td style={s.td}>{item.name}</td>
             <td style={s.tdRight}>{item.returnQty}</td>
             <td style={s.tdRight}>{fmt(item.refundAmount)}</td>
@@ -428,7 +458,7 @@ const PurchaseReturnReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
     <table style={s.table}>
       <thead>
         <tr>
-          <th style={s.th}>Sr#</th>
+          <th data-opt="1" style={s.th}>Sr#</th>
           <th style={s.th}>Returned Item</th>
           <th style={s.thRight}>Return Qty</th>
           <th style={s.thRight}>Cost Rate</th>
@@ -438,7 +468,7 @@ const PurchaseReturnReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
       <tbody>
         {(d.returnItems || []).map((item, i) => (
           <tr key={i} style={{ pageBreakInside: 'avoid' }}>
-            <td style={s.td}>{item.sr || i + 1}</td>
+            <td data-opt="1" style={s.td}>{item.sr || i + 1}</td>
             <td style={s.td}>{item.name}</td>
             <td style={s.tdRight}>{item.returnQty}</td>
             <td style={s.tdRight}>{fmt(item.rate)}</td>
@@ -477,7 +507,7 @@ const PaymentReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
     <MetaRow label="Client / Account Name" value={d.accountName} />
     <MetaRow label="Payment Date & Time" value={formatDateTimeWithSeconds(d.paymentDate || d.date)} />
     <div style={s.sep} />
-    <div style={{ ...s.grandTotal, borderTop: 'none', marginTop: 0 }}>
+    <div className="rcpt-grand" style={{ ...s.grandTotal, borderTop: 'none', marginTop: 0 }}>
       <span>Amount Transacted</span>
       <span>{fmt(d.amountPaid)}</span>
     </div>
@@ -506,7 +536,7 @@ const SalaryReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
     <div style={s.totalRow}><span style={s.totalLabel}>Base Salary / Wage</span><span style={s.totalValue}>{fmt(d.baseSalary)}</span></div>
     {(d.allowances ?? 0) > 0 && <div style={s.totalRow}><span style={s.totalLabel}>Commission & Allowances</span><span style={{ ...s.totalValue, color: '#16a34a' }}>+{fmt(d.allowances)}</span></div>}
     {(d.deductions ?? 0) > 0 && <div style={s.totalRow}><span style={s.totalLabel}>Deductions (Absents & Advances)</span><span style={{ ...s.totalValue, color: '#dc2626' }}>-{fmt(d.deductions)}</span></div>}
-    <div style={s.grandTotal}><span>Net Salary Paid</span><span>{fmt(d.netPaid || d.netSalary)}</span></div>
+    <div className="rcpt-grand" style={s.grandTotal}><span>Net Salary Paid</span><span>{fmt(d.netPaid || d.netSalary)}</span></div>
     <div style={{ marginTop: '36px', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#334155' }}>
       <div>
         <div style={{ borderBottom: '1px solid #475569', width: '150px', marginBottom: '4px' }}></div>
@@ -538,24 +568,24 @@ const EstimateReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
     <table style={s.table}>
       <thead>
         <tr>
-          <th style={s.th}>Sr#</th>
+          <th data-opt="1" style={s.th}>Sr#</th>
           <th style={s.th}>Item Description</th>
           <th style={s.thRight}>Qty</th>
           <th style={s.thRight}>Rate</th>
-          <th style={s.thRight}>Disc%</th>
-          <th style={s.thRight}>Cash Disc</th>
+          <th data-opt="1" style={s.thRight}>Disc%</th>
+          <th data-opt="1" style={s.thRight}>Cash Disc</th>
           <th style={s.thRight}>Amount</th>
         </tr>
       </thead>
       <tbody>
         {(d.items || []).map((item, i) => (
           <tr key={i} style={{ pageBreakInside: 'avoid' }}>
-            <td style={s.td}>{item.sr || i + 1}</td>
+            <td data-opt="1" style={s.td}>{item.sr || i + 1}</td>
             <td style={s.td}>{item.name}</td>
             <td style={s.tdRight}>{item.qty} {item.unitType === 'CARTON' ? 'Ctn' : 'Pcs'}</td>
             <td style={s.tdRight}>{fmt(item.rate ?? item.price)}</td>
-            <td style={s.tdRight}>{item.discPercent ?? 0}%</td>
-            <td style={s.tdRight}>{fmt(item.cashDisc ?? item.cashDiscount ?? 0)}</td>
+            <td data-opt="1" style={s.tdRight}>{item.discPercent ?? 0}%</td>
+            <td data-opt="1" style={s.tdRight}>{fmt(item.cashDisc ?? item.cashDiscount ?? 0)}</td>
             <td style={s.tdRight}>{fmt(item.netAmount)}</td>
           </tr>
         ))}
@@ -575,7 +605,7 @@ const EstimateReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
     {(d.miscCharges ?? 0) > 0 && (
       <div style={s.totalRow}><span style={s.totalLabel}>Other Charges</span><span style={{ ...s.totalValue, color: '#0284c7' }}>+{fmt(d.miscCharges)}</span></div>
     )}
-    <div style={s.grandTotal}><span>Estimated Total</span><span>{fmt(d.netPayable)}</span></div>
+    <div className="rcpt-grand" style={s.grandTotal}><span>Estimated Total</span><span>{fmt(d.netPayable)}</span></div>
     <div style={{ marginTop: '10px', padding: '6px 8px', border: '1px dashed #c2410c', borderRadius: '4px', fontSize: '10px', color: '#7c2d12', textAlign: 'center', lineHeight: 1.4 }}>
       This is an estimate only, not a bill or receipt. No payment has been taken.
       Prices and stock availability may change{d.validUntil ? ' after the validity date' : ''}.
@@ -584,7 +614,50 @@ const EstimateReceipt: React.FC<{ d: ReceiptData }> = ({ d }) => (
 );
 
 /* ======== MAIN DOCUMENT ======== */
-const ReceiptDocument = forwardRef<HTMLDivElement, ReceiptDocumentProps>(({ type, data }, ref) => {
+const ReceiptDocument = forwardRef<HTMLDivElement, ReceiptDocumentProps>(({ type, data: rawData, pageSize }, ref) => {
+  const { settings } = useSettings();
+  const { user } = useAuth();
+  // Always print the store's real name/address: screens that pass nothing (or
+  // an old built-in sample name) get the store's own details.
+  const realName = (v?: string | null) => (v && !SAMPLE_NAMES.test(v.trim()) ? v : '');
+  const storeName = realName(rawData.storeName) || realName(settings?.storeName) || user?.companyName || 'Store';
+  const realAddr = (v?: string | null) => (v && !SAMPLE_ADDRESS.test(v.trim()) ? v : '');
+  const data: ReceiptData = {
+    ...rawData,
+    storeName,
+    storeAddress: realAddr(rawData.storeAddress) || realAddr(settings?.storeAddress) || user?.companyAddress || '',
+    storePhone: rawData.storePhone || user?.companyPhone || '',
+    receiptFooter: rawData.receiptFooter && !/ammad sanitary|ali sanitary/i.test(rawData.receiptFooter)
+      ? rawData.receiptFooter
+      : (settings?.receiptFooter && !/ammad sanitary|ali sanitary/i.test(settings.receiptFooter) ? settings.receiptFooter : `Thank you for your business! - ${storeName}`),
+  };
+  const size = PAGE_SIZES[pageSize || settings?.receiptPageSize || '80mm'] || PAGE_SIZES['80mm'];
+  const sizeKey = (pageSize || settings?.receiptPageSize || '80mm');
+
+  // Thermal rolls have no fixed page length, and Chrome ignores "80mm auto":
+  // it falls back to a Letter page. So measure the receipt and print it on a
+  // page exactly as long as the receipt (the printer then stops/cuts there).
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const setRefs = useCallback((el: HTMLDivElement | null) => {
+    innerRef.current = el;
+    if (typeof ref === 'function') ref(el);
+    else if (ref) (ref as React.MutableRefObject<HTMLDivElement | null>).current = el;
+  }, [ref]);
+  const [rollLengthMm, setRollLengthMm] = useState(200);
+  useLayoutEffect(() => {
+    const el = innerRef.current;
+    if (!el || !size.thermal) return;
+    const measure = () => {
+      const px = el.scrollHeight;
+      // 96 px per inch on screen; + a little feed at the end for tearing off.
+      if (px > 0) setRollLengthMm(Math.ceil(px * 25.4 / 96) + 8);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [size.thermal, sizeKey, type, rawData]);
+  const pageRule = size.thermal ? `${size.width} ${rollLengthMm}mm` : size.page;
   const config = RECEIPT_COLORS[type];
 
   const renderBody = () => {
@@ -601,12 +674,22 @@ const ReceiptDocument = forwardRef<HTMLDivElement, ReceiptDocumentProps>(({ type
   };
 
   return (
-    <div ref={ref} style={s.page} className="receipt-print-wrapper">
+    <div ref={setRefs} style={{ ...s.page, maxWidth: size.width, margin: '0 auto' }} className={`receipt-print-wrapper ${size.thermal ? 'rcpt-thermal' : 'rcpt-page'} rcpt-${sizeKey}`}>
       <style>{`
+        .rcpt-thermal { padding: 3mm 2.5mm !important; }
+        .rcpt-thermal, .rcpt-thermal * { font-size: 10px !important; line-height: 1.3 !important; letter-spacing: 0 !important; }
+        .rcpt-thermal h2 { font-size: 15px !important; }
+        .rcpt-thermal .rcpt-grand, .rcpt-thermal .rcpt-grand * { font-size: 12.5px !important; }
+        .rcpt-thermal table th, .rcpt-thermal table td { padding: 2px 3px !important; text-transform: none !important; }
+        .rcpt-thermal div[style*="grid-template-columns"] { display: block !important; }
+        .rcpt-58mm, .rcpt-58mm * { font-size: 9px !important; }
+        .rcpt-58mm h2 { font-size: 13px !important; }
+        .rcpt-58mm .rcpt-grand, .rcpt-58mm .rcpt-grand * { font-size: 11px !important; }
+        .rcpt-58mm [data-opt] { display: none !important; }
         @media print {
           @page {
-            margin: 8mm;
-            size: auto;
+            margin: ${size.margin};
+            size: ${pageRule};
           }
           body {
             background: #ffffff !important;
@@ -618,10 +701,10 @@ const ReceiptDocument = forwardRef<HTMLDivElement, ReceiptDocumentProps>(({ type
             display: none !important;
           }
           .receipt-print-wrapper {
-            padding: 0 !important;
+            padding: ${size.thermal ? '2mm' : '0'} !important;
             margin: 0 !important;
-            width: 100% !important;
-            max-width: 100% !important;
+            width: ${size.thermal ? size.width : '100%'} !important;
+            max-width: ${size.thermal ? size.width : '100%'} !important;
             box-shadow: none !important;
             border: none !important;
           }

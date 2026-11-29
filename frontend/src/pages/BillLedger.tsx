@@ -38,7 +38,7 @@ const BillLedger: React.FC = () => {
 
   const fetchTransactions = async () => {
     try {
-      const res = await fetch(`http://localhost:3000/api/sales/master-ledger`);
+      const res = await fetch(`/api/sales/master-ledger`);
       if (res.ok) {
         setRawTransactions(await res.json());
       }

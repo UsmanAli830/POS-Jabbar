@@ -22,7 +22,7 @@ type FormMode = 'DISABLED' | 'CREATE' | 'VIEW' | 'EDIT';
 
 const VendorManagement: React.FC = () => {
   const { user, hasPermission } = useAuth();
-  const canEditVendor = Boolean(user?.isAdmin || user?.role === 'ADMIN' || user?.username === 'admin' || hasPermission('vendor:edit') || hasPermission('vendors'));
+  const canEditVendor = Boolean(user?.isAdmin || user?.role === 'ADMIN' || hasPermission('vendor:edit') || hasPermission('vendors'));
 
   const [vendors, setVendors] = useState<SellerRec[]>([]);
 
@@ -48,7 +48,7 @@ const VendorManagement: React.FC = () => {
 
   const fetchVendors = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/vendors');
+      const res = await fetch('/api/vendors');
       if (res.ok) {
         const data = await res.json();
         setVendors(data);
@@ -105,7 +105,7 @@ const VendorManagement: React.FC = () => {
     if (mode === 'VIEW') return;
 
     try {
-      const url = mode === 'CREATE' ? 'http://localhost:3000/api/vendors' : `http://localhost:3000/api/vendors/${selectedVendorId}`;
+      const url = mode === 'CREATE' ? '/api/vendors' : `/api/vendors/${selectedVendorId}`;
       const method = mode === 'CREATE' ? 'POST' : 'PUT';
 
       const payload = {
@@ -148,7 +148,7 @@ const VendorManagement: React.FC = () => {
     if (!window.confirm(`Are you sure you want to delete ${selectedRows.length} vendors?`)) return;
 
     try {
-      const res = await fetch('http://localhost:3000/api/vendors/bulk', {
+      const res = await fetch('/api/vendors/bulk', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: selectedRows.map(v => v.id) })
@@ -156,11 +156,11 @@ const VendorManagement: React.FC = () => {
 
       if (res.ok) {
         const data = await res.json();
-        alert(`Bulk operation complete: ${data.deletedCount} deleted.`);
+        alert(data.message || `${data.deletedCount} deleted.`);
         fetchVendors();
         setSelectedRows([]);
       } else {
-        alert('Failed to perform bulk operation.');
+        { const e = await res.json().catch(() => ({})); alert('Could not delete: ' + (e.error || `server error ${res.status}`)); }
       }
     } catch (err) {
       console.error(err);
@@ -169,8 +169,8 @@ const VendorManagement: React.FC = () => {
 
   const columnDefs: any[] = [
     { headerName: 'ID', field: 'id', width: 80, checkboxSelection: true, headerCheckboxSelection: true },
-    { headerName: 'Company Name', field: 'companyName', flex: 1 },
-    { headerName: 'Contact Person', field: 'contactPerson', flex: 1 },
+    { headerName: 'Company Name', field: 'companyName', flex: 1, minWidth: 180 },
+    { headerName: 'Contact Person', field: 'contactPerson', flex: 1, minWidth: 150 },
     { headerName: 'CNIC', field: 'sellerCNIC', width: 130 },
     { headerName: 'Phone', field: 'phone', width: 130 },
     { headerName: 'Status', field: 'isActive', width: 100, cellRenderer: (params: any) => params.value ? 'Active' : 'Inactive' },

@@ -190,7 +190,7 @@ const ReceiptCenter: React.FC = () => {
 
   // Quick print ref
   const quickPrintRef = useRef<HTMLDivElement>(null);
-  const { handlePrint: quickPrint, handleDownloadPDF: quickDownload } = useReceiptActions(quickPrintRef);
+  const { handlePrint: quickPrint, handleDownloadPDF: quickDownload } = useReceiptActions(quickPrintRef, { pageSize: settings?.receiptPageSize });
   const [quickPrintData, setQuickPrintData] = useState<{ type: ReceiptType; data: ReceiptData } | null>(null);
 
   useEffect(() => {
@@ -213,9 +213,9 @@ const ReceiptCenter: React.FC = () => {
   const fetchDropdowns = async () => {
     try {
       const [custRes, vendRes, finRes] = await Promise.all([
-        fetch('http://localhost:3000/api/customers'),
-        fetch('http://localhost:3000/api/vendors'),
-        fetch('http://localhost:3000/api/finance/heads'),
+        fetch('/api/customers'),
+        fetch('/api/vendors'),
+        fetch('/api/finance/heads'),
       ]);
       if (custRes.ok) setCustomers(await custRes.json());
       if (vendRes.ok) setVendors(await vendRes.json());
@@ -227,7 +227,7 @@ const ReceiptCenter: React.FC = () => {
 
   const fetchCustomerLocations = async (custId: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/customers/${custId}/locations`);
+      const res = await fetch(`/api/customers/${custId}/locations`);
       if (res.ok) setCustomerLocations(await res.json());
     } catch (e) {
       console.error(e);
@@ -247,7 +247,7 @@ const ReceiptCenter: React.FC = () => {
       if (customerLocationId) params.set('customerLocationId', customerLocationId);
       if (finHeadId) params.set('finHeadId', finHeadId);
 
-      const res = await fetch(`http://localhost:3000/api/receipts/search?${params.toString()}`);
+      const res = await fetch(`/api/receipts/search?${params.toString()}`);
       if (res.ok) setResults(await res.json());
     } catch (e) {
       console.error('Search failed', e);

@@ -48,7 +48,7 @@ function calculateLineNet(qty: number, price: number, discPercent: number, cashD
 
 const SalesReturn: React.FC = () => {
   const { user, hasPermission } = useAuth();
-  const canEditBills = Boolean(user?.isAdmin || user?.role === 'ADMIN' || user?.username === 'admin' || hasPermission('sales-return:edit') || hasPermission('allow-bill-editing'));
+  const canEditBills = Boolean(user?.isAdmin || user?.role === 'ADMIN' || hasPermission('sales-return:edit') || hasPermission('allow-bill-editing'));
   const { settings } = useSettings();
   const navigate = useNavigate();
 
@@ -95,7 +95,7 @@ const SalesReturn: React.FC = () => {
 
   const fetchCustomers = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/customers');
+      const res = await fetch('/api/customers');
       if (res.ok) setCustomers(await res.json());
     } catch (e) {
       console.error('Failed to fetch customers', e);
@@ -104,7 +104,7 @@ const SalesReturn: React.FC = () => {
 
   const fetchCustomerBalance = async (id: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/customers/${id}/balance`);
+      const res = await fetch(`/api/customers/${id}/balance`);
       if (res.ok) {
         const data = await res.json();
         setCustomerBalance(data.balance);
@@ -116,7 +116,7 @@ const SalesReturn: React.FC = () => {
 
   const fetchCustomerInvoices = async (id: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/sales/customer-invoices/${id}`);
+      const res = await fetch(`/api/sales/customer-invoices/${id}`);
       if (res.ok) {
         setCustomerInvoices(await res.json());
       }
@@ -134,7 +134,7 @@ const SalesReturn: React.FC = () => {
     }
 
     try {
-      const res = await fetch(`http://localhost:3000/api/sales/lookup/${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/sales/lookup/${encodeURIComponent(q)}`);
       if (res.ok) {
         const inv = await res.json();
         setSelectedInvoice(inv);
@@ -282,7 +282,7 @@ const SalesReturn: React.FC = () => {
         }))
       };
 
-      const res = await fetch('http://localhost:3000/api/returns/sales', {
+      const res = await fetch('/api/returns/sales', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -306,8 +306,9 @@ const SalesReturn: React.FC = () => {
             customerName: custName,
             originalInvoiceNumber: selectedInvoice?.invoiceNumber || (selectedInvoice?.id ? `INV-${selectedInvoice.id}` : undefined),
             originalInvoiceNo: selectedInvoice?.invoiceNumber || (selectedInvoice?.id ? `INV-${selectedInvoice.id}` : undefined),
-            totalRefund: totalRefundAmount,
-            refundAmount: totalRefundAmount,
+            // Saved amounts (the server prices returns from the original bill).
+            totalRefund: s.totalRefund ?? totalRefundAmount,
+            refundAmount: s.totalRefund ?? totalRefundAmount,
             cashReturned: s.cashReturned || cashReturned,
             balanceAdjusted: s.balanceAdjustment || (totalRefundAmount - cashReturned),
             additionalCashReceived: s.additionalCashReceived || additionalCashReceived,
@@ -317,7 +318,7 @@ const SalesReturn: React.FC = () => {
               sr: idx + 1,
               name: item.productName,
               returnQty: item.qty,
-              refundAmount: calculateLineNet(item.qty, item.price, item.discPercent, item.cashDiscount, item.discountOrder),
+              refundAmount: data.details?.[idx]?.netAmount ?? calculateLineNet(item.qty, item.price, item.discPercent, item.cashDiscount, item.discountOrder),
             }))
           }
         });

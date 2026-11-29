@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Settings as SettingsIcon, Save, Database, Download, RefreshCw, HardDrive, ShieldCheck, CheckCircle2 } from 'lucide-react';
-import { useSettings } from '../context/SettingsContext';
+import { useSettings, RECEIPT_PAGE_SIZES, type ReceiptPageSize } from '../context/SettingsContext';
+import { Printer } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 const SettingsControl: React.FC = () => {
@@ -12,7 +13,9 @@ const SettingsControl: React.FC = () => {
     receiptFooter: '',
     primaryColor: '#3b82f6',
     logoUrl: '',
-    allowNegativeStock: false
+    allowNegativeStock: false,
+    autoPrint: false,
+    receiptPageSize: '80mm' as ReceiptPageSize
   });
   const [loading, setLoading] = useState(false);
 
@@ -34,7 +37,9 @@ const SettingsControl: React.FC = () => {
         receiptFooter: settings.receiptFooter || '',
         primaryColor: settings.primaryColor || '#3b82f6',
         logoUrl: settings.logoUrl || '',
-        allowNegativeStock: settings.allowNegativeStock || false
+        allowNegativeStock: settings.allowNegativeStock || false,
+        autoPrint: Boolean(settings.autoPrint),
+        receiptPageSize: (settings.receiptPageSize || '80mm') as ReceiptPageSize
       });
     }
     fetchBackups();
@@ -44,7 +49,7 @@ const SettingsControl: React.FC = () => {
     setBackupLoading(true);
     try {
       const token = getEffectiveToken();
-      const res = await fetch('http://localhost:3000/api/backup/list', {
+      const res = await fetch('/api/backup/list', {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
@@ -63,7 +68,7 @@ const SettingsControl: React.FC = () => {
     setBackupSuccessMsg('');
     try {
       const token = getEffectiveToken();
-      const res = await fetch('http://localhost:3000/api/backup/create', {
+      const res = await fetch('/api/backup/create', {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}` }
       });
@@ -85,7 +90,7 @@ const SettingsControl: React.FC = () => {
   const handleDownloadBackup = async (filename: string) => {
     try {
       const token = getEffectiveToken();
-      const res = await fetch(`http://localhost:3000/api/backup/download/${filename}`, {
+      const res = await fetch(`/api/backup/download/${filename}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
@@ -114,7 +119,7 @@ const SettingsControl: React.FC = () => {
   const handleSave = async () => {
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:3000/api/settings', {
+      const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData)
@@ -123,7 +128,8 @@ const SettingsControl: React.FC = () => {
         await refreshSettings();
         alert('Settings saved and applied successfully!');
       } else {
-        alert('Failed to save settings.');
+        const err = await res.json().catch(() => ({}));
+        alert('Could not save settings: ' + (err.error || `server error ${res.status}`));
       }
     } catch (e) {
       alert('Network error');
@@ -135,7 +141,7 @@ const SettingsControl: React.FC = () => {
   const handleCleanup = async () => {
     if (!window.confirm('Are you sure you want to run the Database Cleanup to reset all negative stock values to zero?')) return;
     try {
-      const res = await fetch('http://localhost:3000/api/inventory/reset-negatives', { method: 'POST' });
+      const res = await fetch('/api/inventory/reset-negatives', { method: 'POST' });
       if (res.ok) {
         const data = await res.json();
         alert(`Cleanup complete! Reset ${data.fixedCount} negative products to zero.`);
@@ -309,6 +315,50 @@ const SettingsControl: React.FC = () => {
               </label>
               <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: 0 }}>
                 Enable this if physical stock often arrives before data entry is completed. This allows cashiers to process sales even if the system shows 0 stock.
+              </p>
+            </div>
+          </div>
+
+          <div className="form-section">
+            <div className="form-section-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><Printer size={16} /> Printing</div>
+            <div className="form-group" style={{ marginBottom: '16px' }}>
+              <label className="form-label">Receipt paper size</label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '10px' }}>
+                {RECEIPT_PAGE_SIZES.map(opt => {
+                  const selected = formData.receiptPageSize === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setFormData(prev => ({ ...prev, receiptPageSize: opt.value }))}
+                      style={{
+                        textAlign: 'left', padding: '10px 12px', borderRadius: '8px', cursor: 'pointer',
+                        border: selected ? '2px solid #0088cc' : '1px solid #cbd5e1',
+                        background: selected ? '#e0f2fe' : '#ffffff', color: '#0f172a'
+                      }}
+                    >
+                      <div style={{ fontWeight: 800, fontSize: '13px' }}>{opt.label}</div>
+                      <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px' }}>{opt.hint}</div>
+                    </button>
+                  );
+                })}
+              </div>
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px' }}>
+                Used for every receipt (sales, purchases, returns, payments, salary slips). You can still pick another size for a single print in the receipt window.
+              </p>
+            </div>
+            <div className="form-group">
+              <label style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={formData.autoPrint}
+                  onChange={(e) => setFormData(prev => ({ ...prev, autoPrint: e.target.checked }))}
+                  style={{ width: '20px', height: '20px', cursor: 'pointer' }}
+                />
+                Auto Print after every sale and purchase
+              </label>
+              <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '4px 0 0 32px' }}>
+                When on, the print dialog opens with the receipt as soon as a bill is saved. It can also be switched on/off from the Sale and Purchase screens.
               </p>
             </div>
           </div>

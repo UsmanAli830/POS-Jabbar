@@ -35,7 +35,7 @@ const FinanceControl: React.FC = () => {
 
   const fetchHeads = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/finance/heads');
+      const res = await fetch('/api/finance/heads');
       if (res.ok) {
         const data = await res.json();
         setHeads(data);
@@ -47,7 +47,7 @@ const FinanceControl: React.FC = () => {
 
   const fetchLedger = async (headId: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/finance/ledger/${headId}`);
+      const res = await fetch(`/api/finance/ledger/${headId}`);
       if (res.ok) {
         const data = await res.json();
         setLedgerEntries(data.entries);
@@ -74,7 +74,7 @@ const FinanceControl: React.FC = () => {
   const handleCreateHead = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch('http://localhost:3000/api/finance/heads', {
+      const res = await fetch('/api/finance/heads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

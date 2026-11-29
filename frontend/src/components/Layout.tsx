@@ -1,5 +1,5 @@
 import React from 'react';
-import { AuthProvider, useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/AuthContext';
 import LoginGate from '../pages/LoginGate';
 import SuperAdminLayout from './SuperAdminLayout';
 import CompanyPortalLayout from './CompanyPortalLayout';
@@ -40,12 +40,7 @@ const LayoutContent: React.FC = () => {
   return <CompanyPortalLayout />;
 };
 
-const Layout: React.FC = () => {
-  return (
-    <AuthProvider>
-      <LayoutContent />
-    </AuthProvider>
-  );
-};
+// AuthProvider is provided by App.tsx (above Settings/Inventory providers).
+const Layout: React.FC = () => <LayoutContent />;
 
 export default Layout;

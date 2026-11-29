@@ -22,7 +22,7 @@ const AdvanceSalary: React.FC = () => {
 
   const fetchEmployees = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/hr/employees');
+      const res = await fetch('/api/hr/employees');
       if (res.ok) setEmployees(await res.json());
     } catch (e) {
       console.error('Error fetching employees:', e);
@@ -31,7 +31,7 @@ const AdvanceSalary: React.FC = () => {
 
   const fetchAdvances = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/hr/employees');
+      const res = await fetch('/api/hr/employees');
       if (res.ok) {
         const emps = await res.json();
         // Flatten advance salaries
@@ -65,7 +65,7 @@ const AdvanceSalary: React.FC = () => {
 
     setLoading(true);
     try {
-      const res = await fetch(`http://localhost:3000/api/hr/employees/${employeeId}/advance`, {
+      const res = await fetch(`/api/hr/employees/${employeeId}/advance`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

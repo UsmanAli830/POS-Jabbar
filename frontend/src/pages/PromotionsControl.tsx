@@ -42,7 +42,7 @@ const PromotionsControl: React.FC = () => {
 
   const fetchOffers = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/promotions');
+      const res = await fetch('/api/promotions');
       if (res.ok) setOffers(await res.json());
     } catch (e) {
       console.error('Failed to fetch promotions', e);
@@ -52,10 +52,13 @@ const PromotionsControl: React.FC = () => {
   const fetchMasterData = async () => {
     try {
       const [catRes, prodRes] = await Promise.all([
-        fetch('http://localhost:3000/api/master-data-post/categories'),
-        fetch('http://localhost:3000/api/products')
+        fetch('/api/master-data'),
+        fetch('/api/products')
       ]);
-      if (catRes.ok) setCategories(await catRes.json());
+      if (catRes.ok) {
+        const md = await catRes.json();
+        setCategories(md.categories || md.pCats || []);
+      }
       if (prodRes.ok) setProducts(await prodRes.json());
     } catch (e) {
       console.error('Failed to fetch categories/products', e);
@@ -110,8 +113,8 @@ const PromotionsControl: React.FC = () => {
       };
 
       const url = editingId 
-        ? `http://localhost:3000/api/promotions/${editingId}`
-        : 'http://localhost:3000/api/promotions';
+        ? `/api/promotions/${editingId}`
+        : '/api/promotions';
 
       const method = editingId ? 'PUT' : 'POST';
 
@@ -137,7 +140,7 @@ const PromotionsControl: React.FC = () => {
   const handleDelete = async (id: number) => {
     try {
       setOffers(prev => prev.filter(o => o.id !== id));
-      const res = await fetch(`http://localhost:3000/api/promotions/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/promotions/${id}`, { method: 'DELETE' });
       if (res.ok) {
         fetchOffers();
       } else {

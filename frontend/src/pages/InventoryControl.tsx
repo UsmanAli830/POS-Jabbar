@@ -45,8 +45,8 @@ const InventoryControl: React.FC = () => {
       if (token) headers['Authorization'] = `Bearer ${token}`;
       
       const url = locationId === 'ALL' || !locationId
-        ? `http://localhost:3000/api/inventory?t=${Date.now()}`
-        : `http://localhost:3000/api/inventory/stock/${locationId}?t=${Date.now()}`;
+        ? `/api/inventory?t=${Date.now()}`
+        : `/api/inventory/stock/${locationId}?t=${Date.now()}`;
         
       const res = await fetch(url, { headers });
       if (res.ok) {
@@ -64,7 +64,7 @@ const InventoryControl: React.FC = () => {
     try {
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('http://localhost:3000/api/master-data', { headers });
+      const res = await fetch('/api/master-data', { headers });
       if (res.ok) {
         const data = await res.json();
         setLocations(data.locations || []);
@@ -111,7 +111,7 @@ const InventoryControl: React.FC = () => {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const res = await fetch('http://localhost:3000/api/inventory/adjust', {
+      const res = await fetch('/api/inventory/adjust', {
         method: 'POST',
         headers,
         body: JSON.stringify({

@@ -10,8 +10,8 @@ router.get('/customer/:id', async (req, res) => {
     const customerId = Number(req.params.id);
     const { startDate, endDate } = req.query;
 
-    const customer = await prisma.customerRec.findUnique({
-      where: { id: customerId },
+    const customer = await prisma.customerRec.findFirst({
+      where: { id: customerId, ...getTenantFilter(req) },
       include: { finHead: true }
     });
 
@@ -89,8 +89,8 @@ router.get('/vendor/:id', async (req, res) => {
     const vendorId = Number(req.params.id);
     const { startDate, endDate } = req.query;
 
-    const vendor = await prisma.sellerRec.findUnique({
-      where: { id: vendorId },
+    const vendor = await prisma.sellerRec.findFirst({
+      where: { id: vendorId, ...getTenantFilter(req) },
       include: { finHead: true }
     });
 

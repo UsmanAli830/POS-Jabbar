@@ -5,10 +5,13 @@ import 'ag-grid-community/styles/ag-theme-alpine.css';
 import BarcodeGenerator from '../components/BarcodeGenerator';
 import { List, Barcode as BarcodeIcon, Search, Maximize2, Minimize2, Package, Tag, Layers, PackagePlus, Plus } from 'lucide-react';
 import { useInventory } from '../context/InventoryContext';
+import { colourSwatch } from '../utils/colour';
 
 import { useAuth } from '../context/AuthContext';
 
 type DropdownOption = { id: number; name: string };
+
+
 
 const ProductManagement: React.FC = () => {
   const { refreshInventory } = useInventory();
@@ -20,6 +23,7 @@ const ProductManagement: React.FC = () => {
   const [weightUnits, setWeightUnits] = useState<any[]>([]);
   const [activeTypes, setActiveTypes] = useState<any[]>([]);
   const [brands, setBrands] = useState<any[]>([]);
+  const [colors, setColors] = useState<any[]>([]);
   const [formulas, setFormulas] = useState<any[]>([]);
   
   const [formData, setFormData] = useState({
@@ -43,6 +47,7 @@ const ProductManagement: React.FC = () => {
     weightUnitId: '',
     formulaId: '',
     brandId: '',
+    colorId: '',
     activeTypeId: ''
   });
 
@@ -66,7 +71,9 @@ const ProductManagement: React.FC = () => {
     return products.filter(p => 
       (p.productName && p.productName.toLowerCase().includes(q)) ||
       (p.productCode && p.productCode.toLowerCase().includes(q)) ||
-      (p.barCode && p.barCode.toLowerCase().includes(q))
+      (p.barCode && p.barCode.toLowerCase().includes(q)) ||
+      (p.color?.name && p.color.name.toLowerCase().includes(q)) ||
+      (p.brand?.name && p.brand.name.toLowerCase().includes(q))
     );
   }, [products, searchQuery]);
 
@@ -82,7 +89,7 @@ const ProductManagement: React.FC = () => {
     if (!quickAddModal) return;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
-    const res = await fetch('http://localhost:3000/api/master-data-post', {
+    const res = await fetch('/api/master-data-post', {
       method: 'POST',
       headers,
       body: JSON.stringify({ type: quickAddModal.type, name })
@@ -109,7 +116,7 @@ const ProductManagement: React.FC = () => {
     try {
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('http://localhost:3000/api/formulas', { headers });
+      const res = await fetch('/api/formulas', { headers });
       if (res.ok) setFormulas(await res.json());
     } catch (e) {
       console.error(e);
@@ -120,7 +127,7 @@ const ProductManagement: React.FC = () => {
     try {
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('http://localhost:3000/api/master-data', { headers });
+      const res = await fetch('/api/master-data', { headers });
       if (res.ok) {
         const data = await res.json();
         setPCats(data.pCats || []);
@@ -129,6 +136,7 @@ const ProductManagement: React.FC = () => {
         setWeightUnits(data.weightUnits || []);
         setActiveTypes(data.activeTypes || []);
         setBrands(data.brands || []);
+        setColors(data.colors || []);
       }
     } catch (e) {
       console.error('Failed to fetch master data', e);
@@ -139,7 +147,7 @@ const ProductManagement: React.FC = () => {
     try {
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch(`http://localhost:3000/api/products?t=${Date.now()}`, { headers });
+      const res = await fetch(`/api/products?t=${Date.now()}`, { headers });
       if (res.ok) {
         setProducts(await res.json());
       }
@@ -153,7 +161,7 @@ const ProductManagement: React.FC = () => {
     try {
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('http://localhost:3000/api/products/next-code', { headers });
+      const res = await fetch('/api/products/next-code', { headers });
       if (res.ok) {
         const data = await res.json();
         return data.nextCode || '1';
@@ -171,11 +179,22 @@ const ProductManagement: React.FC = () => {
       pcsPerCarton: '1', cartonCostPrice: '', cartonRetailPrice: '', cartonWsPrice: '',
       retailPrice: '', wholeSalePrice: '', tradePrice: '', costPrice: '', 
       currentStock: '', minLevel: '', dangerLevel: '',
-      pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', brandId: '', activeTypeId: ''
+      pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', brandId: '', colorId: '', activeTypeId: ''
     });
     setEditingId(null);
     setSelectedProductData(null);
     setFormMode('CREATE');
+  };
+
+  /** Copies the open product into a new one so only the colour (and code /
+   *  barcode) need entering. Each colour is its own product with its own stock. */
+  const handleAddColourVariant = async () => {
+    const nextCode = await fetchNextProductCode();
+    setFormData(prev => ({ ...prev, productCode: nextCode, barCode: '', colorId: '', currentStock: '' }));
+    setEditingId(null);
+    setSelectedProductData(null);
+    setFormMode('CREATE');
+    setActiveFormTab('BASIC');
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
@@ -189,6 +208,11 @@ const ProductManagement: React.FC = () => {
   };
 
   const handleSave = async () => {
+    if (!String(formData.productName || '').trim()) {
+      alert('Please enter the product name.');
+      setActiveFormTab('BASIC');
+      return;
+    }
     try {
       const payload = {
         ...formData,
@@ -209,10 +233,11 @@ const ProductManagement: React.FC = () => {
         weightUnitId: formData.weightUnitId ? parseInt(formData.weightUnitId as string) : null,
         activeTypeId: formData.activeTypeId ? parseInt(formData.activeTypeId as string) : null,
         brandId: formData.brandId ? parseInt(formData.brandId as string) : null,
+        colorId: formData.colorId ? parseInt(formData.colorId as string) : null,
         formulaId: formData.formulaId ? parseInt(formData.formulaId as string) : null
       };
 
-      const url = editingId ? `http://localhost:3000/api/products/${editingId}` : 'http://localhost:3000/api/products';
+      const url = editingId ? `/api/products/${editingId}` : '/api/products';
       const method = editingId ? 'PUT' : 'POST';
 
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -229,11 +254,11 @@ const ProductManagement: React.FC = () => {
         refreshInventory();
         resetForm();
       } else {
-        const err = await res.json();
-        alert('API Reject: ' + err.error);
+        const err = await res.json().catch(() => ({}));
+        alert('Could not save the product: ' + (err.error || `server error ${res.status}`));
       }
     } catch (e) {
-      alert('Network error while saving');
+      alert('Could not save the product: the server could not be reached.');
     }
 
   };
@@ -244,7 +269,7 @@ const ProductManagement: React.FC = () => {
       pcsPerCarton: '1', cartonCostPrice: '', cartonRetailPrice: '', cartonWsPrice: '',
       retailPrice: '', wholeSalePrice: '', tradePrice: '', costPrice: '', 
       currentStock: '', minLevel: '', dangerLevel: '',
-      pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', brandId: '', activeTypeId: ''
+      pCatId: '', subCatId: '', pTypeId: '', weightUnitId: '', formulaId: '', brandId: '', colorId: '', activeTypeId: ''
     });
     setEditingId(null);
     setFormMode('DISABLED');
@@ -278,7 +303,7 @@ const ProductManagement: React.FC = () => {
       }
       if (productsToUpload.length === 0) return alert('No valid products found.');
       try {
-        const res = await fetch('http://localhost:3000/api/products/bulk-upload', {
+        const res = await fetch('/api/products/bulk-upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ products: productsToUpload })
@@ -301,8 +326,15 @@ const ProductManagement: React.FC = () => {
     { headerCheckboxSelection: true, checkboxSelection: true, width: 50, pinned: 'left' },
     { field: 'productCode', headerName: 'PCode', width: 110 },
     { field: 'barCode', headerName: 'BarCode', width: 130 },
-    { field: 'productName', headerName: 'Product Name', width: 200, flex: 1 },
-    { field: 'pCat.name', headerName: 'Category', width: 120 },
+    { field: 'productName', headerName: 'Product Name', width: 220, minWidth: 160 },
+    {
+      field: 'color.name', headerName: 'Colour', width: 110,
+      cellRenderer: (p: any) => p.value
+        ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}><span style={{ width: 10, height: 10, borderRadius: '50%', border: '1px solid #94a3b8', background: colourSwatch(p.value) }} />{p.value}</span>
+        : <span style={{ color: '#94a3b8' }}>-</span>
+    },
+    { field: 'brand.name', headerName: 'Brand', width: 110 },
+    { field: 'pCat.name', headerName: 'Category', width: 130 },
     { 
       field: 'currentStock', 
       headerName: 'Stock Summary', 
@@ -352,6 +384,7 @@ const ProductManagement: React.FC = () => {
       weightUnitId: pd.weightUnitId?.toString() || '',
       formulaId: pd.formulaId?.toString() || '',
       brandId: pd.brandId?.toString() || '',
+      colorId: pd.colorId?.toString() || '',
       activeTypeId: pd.activeTypeId?.toString() || ''
     });
   }, []);
@@ -366,18 +399,19 @@ const ProductManagement: React.FC = () => {
     if (selectedRowIds.length === 0) return;
     if (!window.confirm(`Are you sure you want to delete ${selectedRowIds.length} products?`)) return;
     try {
-      const res = await fetch('http://localhost:3000/api/products/bulk', {
+      const res = await fetch('/api/products/bulk', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: selectedRowIds })
       });
+      const body = await res.json().catch(() => ({}));
       if (res.ok) {
-        alert('Products deleted successfully!');
+        alert(body.message || 'Products deleted.');
         setSelectedRowIds([]);
         fetchProducts();
         refreshInventory();
       } else {
-        alert('Failed to delete');
+        alert('Could not delete: ' + (body.error || `server error ${res.status}`));
       }
     } catch (e) { alert('Network error'); }
   };
@@ -407,6 +441,16 @@ const ProductManagement: React.FC = () => {
                 onClick={() => setFormMode('EDIT')}
               >
                 Edit
+              </button>
+            )}
+
+            {formMode === 'VIEW' && (
+              <button
+                className="bg-[#7c3aed] hover:bg-[#6d28d9] text-white font-semibold px-3 py-1 rounded-md shadow-sm transition-all duration-150 flex items-center gap-1 text-xs"
+                onClick={handleAddColourVariant}
+                title="Create the same product in another colour (it gets its own stock)"
+              >
+                + Colour
               </button>
             )}
 
@@ -565,6 +609,25 @@ const ProductManagement: React.FC = () => {
                     className="bg-[#0088cc] hover:bg-[#0077b5] text-white p-2 rounded-md transition-colors w-10 h-10 flex items-center justify-center font-bold text-lg flex-shrink-0"
                     disabled={formMode === 'VIEW' || formMode === 'DISABLED'}
                     title="Add New Brand"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              <div className="form-group">
+                <label className="desktop-label" style={{ fontWeight: 600, color: '#334155' }}>Colour</label>
+                <div className="flex gap-2 items-center w-full">
+                  <span title="Colour" style={{ width: 18, height: 18, borderRadius: '50%', border: '1px solid #94a3b8', flexShrink: 0, background: colourSwatch(colors.find(c => String(c.id) === String(formData.colorId))?.name) }} />
+                  <select name="colorId" value={formData.colorId} onChange={handleChange} className="bg-white border border-slate-200 focus:border-[#0088cc] text-slate-800 px-3 py-1.5 rounded-md text-sm outline-none flex-1 shadow-sm" disabled={formMode === 'VIEW' || formMode === 'DISABLED'}>
+                    <option value="">-- No colour --</option>
+                    {colors.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setQuickAddModal({ type: 'color', title: 'Colour', setter: setColors, selectedSetter: (id) => setFormData(prev => ({ ...prev, colorId: id.toString() })) })}
+                    className="bg-[#0088cc] hover:bg-[#0077b5] text-white p-2 rounded-md transition-colors w-10 h-10 flex items-center justify-center font-bold text-lg flex-shrink-0"
+                    disabled={formMode === 'VIEW' || formMode === 'DISABLED'}
+                    title="Add New Colour"
                   >
                     +
                   </button>

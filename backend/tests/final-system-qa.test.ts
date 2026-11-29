@@ -208,7 +208,7 @@ describe('Final System-Wide QA & Logic Verification Test Suite', () => {
 
       // Assert TransactionHistoryLog row created
       expect(updatedSale?.historyLogs.length).toBeGreaterThan(0);
-      expect(updatedSale?.historyLogs[0].changeDetails).toContain('In-place edit on INV-');
+      expect(updatedSale?.historyLogs[0].changeDetails).toMatch(/INV-\d+ edited/);
     });
 
     it('should look up INV-2 via lookup API returning mapped details and history logs', async () => {

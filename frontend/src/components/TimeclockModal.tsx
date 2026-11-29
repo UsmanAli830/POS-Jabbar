@@ -32,7 +32,7 @@ const TimeclockModal: React.FC<TimeclockModalProps> = ({ onSuccess }) => {
     setError('');
 
     try {
-      const res = await fetch('http://localhost:3000/api/hr/clock-in', {
+      const res = await fetch('/api/hr/clock-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pinCode: pin })

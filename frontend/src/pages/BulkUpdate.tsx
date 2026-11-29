@@ -11,7 +11,7 @@ const BulkUpdate: React.FC = () => {
   const [categories, setCategories] = useState<any[]>([]);
   
   useEffect(() => {
-    fetch('http://localhost:3000/api/master-data')
+    fetch('/api/master-data')
       .then(res => res.json())
       .then(data => setCategories(data.categories || []));
   }, []);
@@ -46,7 +46,7 @@ const BulkUpdate: React.FC = () => {
 
     setSaving(true);
     try {
-      const res = await fetch('http://localhost:3000/api/products/bulk', {
+      const res = await fetch('/api/products/bulk', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates })

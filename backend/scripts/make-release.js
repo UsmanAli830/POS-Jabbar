@@ -72,6 +72,7 @@ copy('backend/package.json');
 copy('backend/package-lock.json');
 copy('backend/prisma/schema.prisma');
 copy('backend/scripts/first-run.js');
+copy('backend/scripts/upgrade-db.js');
 copy('frontend/dist');
 // Batch files must have CRLF line endings: cmd.exe mis-handles goto/labels in
 // LF-only files, and the repo stores them with LF.
@@ -83,8 +84,15 @@ for (const bat of ['Setup.bat', 'Start_POS_Production.bat', 'Stop_POS.bat']) {
 step('Installing production-only dependencies');
 run('npm ci --omit=dev --ignore-scripts --no-audit --no-fund', path.join(OUT, 'backend'));
 // The generated Prisma client (incl. the Windows query engine) comes from the
-// build machine; the CLI that generates it is a dev dependency and not shipped.
+// build machine.
 fs.cpSync(path.join(BACKEND, 'node_modules', '.prisma'), path.join(OUT, 'backend', 'node_modules', '.prisma'), { recursive: true });
+// The database update tool (prisma db push, run by Setup.bat when upgrading)
+// needs its engine binaries, which npm only downloads in install scripts.
+for (const dir of [path.join('node_modules', '@prisma', 'engines'), path.join('node_modules', 'prisma')]) {
+  for (const f of fs.readdirSync(path.join(BACKEND, dir))) {
+    if (/\.(exe|node)$/.test(f)) fs.copyFileSync(path.join(BACKEND, dir, f), path.join(OUT, 'backend', dir, f));
+  }
+}
 
 // ---------------------------------------------------------------- empty database
 step('Creating empty database template (Super Admin login only)');
@@ -144,6 +152,13 @@ const walk = (dir) => {
 };
 
 verifyDb().then(() => {
+  step('Verifying the database update tool inside the release');
+  const probe = path.join(OUT, 'backend', 'prisma', 'upgrade-probe.db');
+  fs.copyFileSync(freshDb, probe);
+  run(`node scripts/upgrade-db.js "${probe}"`, path.join(OUT, 'backend'));
+  for (const f of fs.readdirSync(path.dirname(probe))) {
+    if (f.startsWith('upgrade-probe') || f.startsWith('before-upgrade-')) fs.rmSync(path.join(path.dirname(probe), f));
+  }
   walk(OUT);
   if (forbidden.length) fail(`Files that must not ship were found:\n  ${forbidden.join('\n  ')}`);
   console.log('No source code, source maps, secrets, licences or live databases in the release.');
@@ -179,8 +194,10 @@ verifyDb().then(() => {
     'Everyday use: the "POS Jabbar" Desktop shortcut.  To stop: Stop_POS.bat',
     'Backups: automatic every 6 hours into backend\\backups',
     '',
-    'UPGRADING an existing client: stop the app, copy the new release over the old',
-    'folder, run Setup.bat. The existing database, settings and licence are kept.',
+    'UPGRADING an existing client: stop the app (Stop_POS.bat), copy the new release',
+    'over the old folder, then run Setup.bat. It first backs up the database to',
+    'backend\\backups, then updates it to the new version and repairs old data.',
+    'The existing database, settings and licence are kept.',
     '',
   ].join('\r\n'));
 

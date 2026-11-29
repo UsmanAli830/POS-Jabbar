@@ -51,7 +51,7 @@ const InventorySettings: React.FC = () => {
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
-      const res = await fetch('http://localhost:3000/api/master-data', { headers });
+      const res = await fetch('/api/master-data', { headers });
       if (res.ok) {
         const json = await res.json();
         setData(json);
@@ -76,7 +76,7 @@ const InventorySettings: React.FC = () => {
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
-      const res = await fetch('http://localhost:3000/api/master-data-post', {
+      const res = await fetch('/api/master-data-post', {
         method: 'POST',
         headers,
         body: JSON.stringify({ type: activeTab, name: newValue.trim() })
@@ -114,7 +114,7 @@ const InventorySettings: React.FC = () => {
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
-      const res = await fetch(`http://localhost:3000/api/master-data-post/${activeTab}/${id}`, {
+      const res = await fetch(`/api/master-data-post/${activeTab}/${id}`, {
         method: 'PUT',
         headers,
         body: JSON.stringify({ name: editingName.trim() })
@@ -143,7 +143,7 @@ const InventorySettings: React.FC = () => {
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
-      const res = await fetch(`http://localhost:3000/api/master-data-post/${activeTab}/${deleteConfirmItem.id}`, {
+      const res = await fetch(`/api/master-data-post/${activeTab}/${deleteConfirmItem.id}`, {
         method: 'DELETE',
         headers
       });

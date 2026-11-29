@@ -1,0 +1,18 @@
+/*
+ * Stylesheet entry point.
+ *
+ * Many screens were written with Tailwind utility classes (bg-[#0088cc],
+ * px-3, rounded-md ...) but Tailwind was never installed, so those buttons and
+ * panels rendered unstyled. Tailwind is now compiled in WITHOUT its global
+ * reset ("preflight"), so the existing theme in index.css stays exactly as it
+ * was and the intended utility styles apply on top of it.
+ *
+ * Layer order (lowest priority first): theme -> app theme -> utilities.
+ */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@500;600;700;800&display=swap');
+
+@layer theme, legacy, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "./index.css" layer(legacy);
+@import "./ui.css" layer(legacy);
+@import "tailwindcss/utilities.css" layer(utilities);

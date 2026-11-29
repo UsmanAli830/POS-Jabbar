@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import prisma from '../db';
-import { getTenantFilter } from '../middleware/auth';
+import { getTenantFilter, getTenantCompanyId } from '../middleware/auth';
+import { receiveCustomerPayment, payVendor } from '../services/payments';
+import { SaleError } from '../services/sales';
 
 const router = Router();
 
@@ -41,149 +43,29 @@ router.get('/pending', async (req, res) => {
   }
 });
 
-// POST receive payment from customer (Recovery / Invoice Settlement)
+function sendError(res: any, error: any, fallback: string) {
+  if (error instanceof SaleError || (error?.status && error.status < 500)) {
+    return res.status(error.status || 400).json({ error: error.message });
+  }
+  console.error(`[payments] ${fallback}:`, error);
+  return res.status(500).json({ error: fallback });
+}
+
+// POST receive payment from customer (against an invoice or their account)
 router.post('/receive', async (req, res) => {
   try {
-    const { saleId, customerId, amount, paymentMethod, remarks } = req.body;
-
-    if ((!saleId && !customerId) || !amount || Number(amount) <= 0) {
-      return res.status(400).json({ error: 'Valid saleId/customerId and positive amount are required.' });
-    }
-
-    const result = await prisma.$transaction(async (tx) => {
-      let targetCustId = customerId;
-
-      if (saleId) {
-        const sale = await tx.saleMain.findUnique({ where: { id: Number(saleId) } });
-        if (sale) {
-          const newPaid = (sale.paymentReceived || 0) + Number(amount);
-          await tx.saleMain.update({
-            where: { id: sale.id },
-            data: { paymentReceived: newPaid }
-          });
-          targetCustId = targetCustId || sale.customerRecId;
-        }
-      }
-
-      if (targetCustId) {
-        const customer = await tx.customerRec.findUnique({
-          where: { id: Number(targetCustId) },
-          include: { finHead: true }
-        });
-
-        if (customer) {
-          // 1. Create Recovery Record
-          await tx.recovery.create({
-            data: {
-              customerRecId: Number(targetCustId),
-              amount: parseFloat(amount),
-              remarks: remarks || `Invoice Recovery (${paymentMethod || 'Cash'})`
-            }
-          });
-
-          // 2. Double Entry Ledger (CashFlowMAIN)
-          const cashInTillHead = await tx.finHead.findFirst({ where: { name: { contains: 'Cash' } } });
-          let crFinHeadId = customer.finHead?.id;
-          if (!crFinHeadId) {
-            const newFinHead = await tx.finHead.create({
-              data: {
-                name: `Customer: ${customer.custName}`,
-                customerRecId: customer.id
-              }
-            });
-            crFinHeadId = newFinHead.id;
-          }
-
-          if (cashInTillHead && crFinHeadId) {
-            await tx.cashFlowMAIN.create({
-              data: {
-                description: `Pending Payment Received (${paymentMethod || 'Cash'}): ${remarks || ''}`,
-                details: {
-                  create: [
-                    {
-                      finHeadId: cashInTillHead.id,
-                      amount: parseFloat(amount),
-                      transactionType: 'DR'
-                    },
-                    {
-                      finHeadId: crFinHeadId,
-                      amount: parseFloat(amount),
-                      transactionType: 'CR'
-                    }
-                  ]
-                }
-              }
-            });
-          }
-        }
-      }
-
-      return { success: true };
-    });
-
-    res.status(201).json(result);
+    res.status(201).json(await receiveCustomerPayment({ companyId: getTenantCompanyId(req) }, req.body));
   } catch (error: any) {
-    res.status(500).json({ error: 'Failed to process payment' });
+    sendError(res, error, 'Failed to process payment');
   }
 });
 
-// POST pay vendor bill
+// POST pay a vendor
 router.post('/pay', async (req, res) => {
   try {
-    const { vendorId, amount, remarks } = req.body;
-
-    if (!vendorId || !amount || amount <= 0) {
-      return res.status(400).json({ error: 'Valid vendor ID and amount are required.' });
-    }
-
-    const result = await prisma.$transaction(async (tx) => {
-      const vendor = await tx.sellerRec.findUnique({ 
-        where: { id: parseInt(vendorId) },
-        include: { finHead: true }
-      });
-      if (!vendor) throw new Error('Vendor not found');
-
-      const cashInTillHead = await tx.finHead.findFirst({ where: { name: { contains: 'Cash' } } });
-      
-      let drFinHeadId = vendor.finHead?.id;
-      if (!drFinHeadId) {
-        const newFinHead = await tx.finHead.create({
-          data: {
-            name: `Vendor: ${vendor.companyName}`,
-            sellerRecId: vendor.id
-          }
-        });
-        drFinHeadId = newFinHead.id;
-      }
-
-      if (cashInTillHead && drFinHeadId) {
-        await tx.cashFlowMAIN.create({
-          data: {
-            description: `Vendor Payment Paid: ${remarks || ''}`,
-            details: {
-              create: [
-                {
-                  finHeadId: drFinHeadId,
-                  amount: parseFloat(amount),
-                  transactionType: 'DR'
-                },
-                {
-                  finHeadId: cashInTillHead.id,
-                  amount: parseFloat(amount),
-                  transactionType: 'CR'
-                }
-              ]
-            }
-          }
-        });
-      }
-
-      return { success: true };
-    });
-
-    res.status(201).json(result);
+    res.status(201).json(await payVendor({ companyId: getTenantCompanyId(req) }, req.body));
   } catch (error: any) {
-    res.status(500).json({ error: 'Failed to process vendor payment' });
+    sendError(res, error, 'Failed to process vendor payment');
   }
 });
 

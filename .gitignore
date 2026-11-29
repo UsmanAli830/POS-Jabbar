@@ -52,6 +52,7 @@ backend/**/*.js
 !backend/scripts/postbuild.js
 !backend/scripts/first-run.js
 !backend/scripts/make-release.js
+!backend/scripts/upgrade-db.js
 !backend/jest.config.js
 
 # Issued client licences (per-client, not for version control)

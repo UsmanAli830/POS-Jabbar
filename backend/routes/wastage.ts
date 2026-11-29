@@ -1,347 +1,213 @@
 import { Router } from 'express';
 import prisma from '../db';
+import { getTenantFilter, getTenantCompanyId } from '../middleware/auth';
+import { round2 } from '../utils/money';
+import { systemHead, cashHead, vendorHead, post, unpost, HEADS } from '../services/ledger';
+
+/**
+ * Damaged / quarantined stock (on the current product table).
+ *
+ *   quarantine  - moves pieces out of sellable stock into quarantine
+ *   resolve     - RETURNED to the vendor (vendor owes us the cost),
+ *                 WRITTEN_OFF (cost becomes an Inventory Loss expense),
+ *                 SCRAP_SALE (cash received, cost written off),
+ *                 RESTOCKED (pieces go back into sellable stock)
+ *   revert      - undoes a resolution (ledger entries removed, stock fixed)
+ *
+ * Every ledger entry is tagged DAMAGE/<record id>.
+ */
 
 const router = Router();
+const INVENTORY_LOSS = 'Inventory Loss';
+const SCRAP_INCOME = 'Scrap Sales Income';
 
-// GET all damaged stock
+const present = (r: any) => ({
+  ...r,
+  // The screen reads item.product / item.vendor.
+  product: r.productRec || r.product || null,
+  vendor: r.sellerRec ? { ...r.sellerRec, name: r.sellerRec.companyName } : (r.vendor || null),
+});
+
+// GET all damaged stock of this store
 router.get('/', async (req, res) => {
   try {
     const stock = await prisma.damagedStock.findMany({
-      include: {
-        product: true,
-        location: true,
-        vendor: true
-      },
+      where: getTenantFilter(req),
+      include: { productRec: true, sellerRec: true },
       orderBy: { dateReported: 'desc' }
     });
-    res.json(stock);
+    res.json(stock.map(present));
   } catch (error: any) {
+    console.error('[wastage] list failed:', error);
     res.status(500).json({ error: 'Failed to fetch damaged stock' });
   }
 });
 
-// POST quarantine stock
+// POST quarantine: take pieces out of sellable stock
 router.post('/quarantine', async (req, res) => {
   try {
-    const { productId, locationId, vendorId, quantity, description } = req.body;
-
-    if (!productId || !locationId || !quantity) {
-      return res.status(400).json({ error: 'Product, location, and quantity are required' });
+    const { productId, vendorId, quantity, description } = req.body;
+    const qty = Number(quantity);
+    if (!productId || !isFinite(qty) || qty <= 0) {
+      return res.status(400).json({ error: 'Product and a quantity greater than zero are required.' });
+    }
+    const storeFilter = getTenantFilter(req);
+    const product = await prisma.productRec.findFirst({ where: { id: Number(productId), ...storeFilter } });
+    if (!product) return res.status(404).json({ error: 'Product not found in this store.' });
+    let sellerRecId: number | null = null;
+    if (vendorId) {
+      const vendor = await prisma.sellerRec.findFirst({ where: { id: Number(vendorId), ...storeFilter } });
+      if (!vendor) return res.status(404).json({ error: 'Vendor not found in this store.' });
+      sellerRecId = vendor.id;
+    }
+    if (Number(product.currentStock || 0) < qty) {
+      return res.status(400).json({ error: `Only ${product.currentStock} pcs of "${product.productName}" are in stock.` });
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. Deduct from Inventory (Create negative transaction)
-      await tx.inventoryTransaction.create({
+    const record = await prisma.$transaction(async (tx) => {
+      await tx.productRec.update({ where: { id: product.id }, data: { currentStock: { decrement: qty } } });
+      return tx.damagedStock.create({
         data: {
-          productId: parseInt(productId),
-          locationId: parseInt(locationId),
-          quantity: -parseFloat(quantity),
-          transactionType: 'QUARANTINE_OUT',
-          referenceNotes: 'WASTAGE'
-        }
+          productRecId: product.id,
+          sellerRecId,
+          quantity: qty,
+          unitCost: Number(product.costPrice || 0),
+          description: String(description || 'Damaged stock').trim(),
+          status: 'QUARANTINED',
+          companyId: getTenantCompanyId(req) ?? null,
+        },
+        include: { productRec: true, sellerRec: true }
       });
-
-      // 2. Create DamagedStock record
-      const damagedRecord = await tx.damagedStock.create({
-        data: {
-          productId: parseInt(productId),
-          locationId: parseInt(locationId),
-          vendorId: vendorId ? parseInt(vendorId) : null,
-          quantity: parseFloat(quantity),
-          description,
-          status: 'QUARANTINED'
-        }
-      });
-
-      return damagedRecord;
     });
-
-    res.status(201).json(result);
+    res.status(201).json(present(record));
   } catch (error: any) {
+    console.error('[wastage] quarantine failed:', error);
     res.status(500).json({ error: 'Failed to quarantine stock' });
   }
 });
 
-// PUT resolve quarantined stock
+const RESOLUTIONS = ['RETURNED', 'WRITTEN_OFF', 'SCRAP_SALE', 'RESTOCKED'];
+
+// PUT resolve quarantined stock (optionally only part of it)
 router.put('/resolve/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    const { status, scrapSaleAmount, quantity } = req.body; // 'RETURNED', 'WRITTEN_OFF', or 'SCRAP_SALE'
-
-    if (status !== 'RETURNED' && status !== 'WRITTEN_OFF' && status !== 'SCRAP_SALE') {
+    const { status, scrapSaleAmount, quantity, vendorId } = req.body;
+    if (!RESOLUTIONS.includes(status)) {
       return res.status(400).json({ error: 'Invalid resolution status' });
     }
-
-    const damagedStock = await prisma.damagedStock.findUnique({
-      where: { id: parseInt(id) }
-    });
-
-    if (!damagedStock || damagedStock.status !== 'QUARANTINED') {
+    const item = await prisma.damagedStock.findFirst({ where: { id: Number(req.params.id), ...getTenantFilter(req) } });
+    if (!item || item.status !== 'QUARANTINED') {
       return res.status(400).json({ error: 'Item not found or already resolved' });
     }
-
-    const resolveQty = quantity ? parseFloat(quantity) : damagedStock.quantity;
-    if (resolveQty <= 0 || resolveQty > damagedStock.quantity) {
-      return res.status(400).json({ error: 'Invalid quantity to resolve' });
+    const resolveQty = quantity ? Number(quantity) : item.quantity;
+    if (!isFinite(resolveQty) || resolveQty <= 0 || resolveQty > item.quantity) {
+      return res.status(400).json({ error: `Quantity must be between 1 and ${item.quantity}.` });
     }
+    const scrapAmount = Number(scrapSaleAmount) || 0;
+    if (status === 'SCRAP_SALE' && scrapAmount < 0) return res.status(400).json({ error: 'Scrap amount cannot be negative.' });
 
     const result = await prisma.$transaction(async (tx) => {
-      let updatedRecord;
-      
-      // 1. Update status or split record
-      if (resolveQty < damagedStock.quantity) {
-        await tx.damagedStock.update({
-          where: { id: parseInt(id) },
-          data: { quantity: damagedStock.quantity - resolveQty }
-        });
-        
-        updatedRecord = await tx.damagedStock.create({
+      let target = item;
+      if (resolveQty < item.quantity) {
+        // Split: the resolved part becomes its own record.
+        await tx.damagedStock.update({ where: { id: item.id }, data: { quantity: item.quantity - resolveQty } });
+        target = await tx.damagedStock.create({
           data: {
-            productId: damagedStock.productId,
-            locationId: damagedStock.locationId,
-            vendorId: damagedStock.vendorId,
-            quantity: resolveQty,
-            description: damagedStock.description,
-            status: status
+            productRecId: item.productRecId, sellerRecId: item.sellerRecId, quantity: resolveQty,
+            unitCost: item.unitCost, description: item.description, status: 'QUARANTINED', companyId: item.companyId,
           }
-        });
-      } else {
-        updatedRecord = await tx.damagedStock.update({
-          where: { id: parseInt(id) },
-          data: { status }
         });
       }
 
-      // 2. Handle Ledger impact using resolveQty
+      const value = round2(resolveQty * (item.unitCost || 0));
+      const base = { companyId: item.companyId, refType: 'DAMAGE', refId: target.id };
+      let sellerRecId = target.sellerRecId;
+
       if (status === 'RETURNED') {
-        if (!damagedStock.vendorId) {
-          throw new Error('Cannot return to vendor without an associated Vendor ID');
-        }
-        
-        const vendor = await tx.vendor.findUnique({ where: { id: damagedStock.vendorId } });
-        if (!vendor) throw new Error('Vendor not found');
-
-        // Product Cost
-        const product = await tx.product.findUnique({ where: { id: damagedStock.productId } });
-        const value = (product?.costPrice || 0) * resolveQty;
-
-        // Debit Vendor Account (Reduces Liability)
-        await tx.ledgerEntry.create({
-          data: {
-            accountHeadId: vendor.accountHeadId,
-            description: `Return of damaged goods: ${resolveQty} units`,
-            debit: value,
-            credit: 0,
-            referenceId: `DAMAGED-${updatedRecord.id}`
-          }
+        if (vendorId) sellerRecId = Number(vendorId);
+        if (!sellerRecId) throw Object.assign(new Error('Choose the vendor the goods are returned to.'), { status: 400 });
+        await post(tx, {
+          ...base,
+          description: `Damaged goods returned to vendor (#${target.id}, ${resolveQty} pcs)`,
+          lines: [
+            { finHeadId: await vendorHead(tx, sellerRecId), amount: value, type: 'DR' },
+            { finHeadId: await systemHead(tx, HEADS.INVENTORY), amount: value, type: 'CR' },
+          ],
         });
-
       } else if (status === 'WRITTEN_OFF') {
-        // Find Inventory Loss Expense Account
-        const lossAccount = await tx.accountHead.findFirst({
-          where: { headName: 'Inventory Loss', headType: 'EXPENSE' }
-        });
-
-        if (!lossAccount) {
-          throw new Error('Inventory Loss account head not found');
-        }
-
-        // Product Cost
-        const product = await tx.product.findUnique({ where: { id: damagedStock.productId } });
-        const value = (product?.costPrice || 0) * resolveQty;
-
-        // Debit Expense Account
-        await tx.ledgerEntry.create({
-          data: {
-            accountHeadId: lossAccount.id,
-            description: `Written off damaged goods: ${resolveQty} units`,
-            debit: value,
-            credit: 0,
-            referenceId: `DAMAGED-${updatedRecord.id}`
-          }
+        await post(tx, {
+          ...base,
+          description: `Damaged goods written off (#${target.id}, ${resolveQty} pcs)`,
+          lines: [
+            { finHeadId: await systemHead(tx, INVENTORY_LOSS), amount: value, type: 'DR' },
+            { finHeadId: await systemHead(tx, HEADS.INVENTORY), amount: value, type: 'CR' },
+          ],
         });
       } else if (status === 'SCRAP_SALE') {
-        const amount = parseFloat(scrapSaleAmount) || 0;
-        
-        // 1. Create a Sale record for Scrap
-        const sale = await tx.sale.create({
-          data: {
-            invoiceNumber: `SCRAP-${updatedRecord.id}-${Date.now()}`,
-            billNumber: String(((await tx.sale.findFirst({ orderBy: { id: 'desc' } }))?.id || 0) + 1),
-            subtotal: amount,
-            taxAmount: 0,
-            discountAmount: 0,
-            total: amount,
-            paymentMethod: 'Cash',
-            locationId: damagedStock.locationId,
-            amountPaid: amount,
-            paymentStatus: 'PAID',
-            saleItems: {
-              create: {
-                productId: damagedStock.productId,
-                quantity: resolveQty,
-                unitPrice: amount / resolveQty,
-                totalPrice: amount
-              }
-            }
-          }
+        await post(tx, {
+          ...base,
+          description: `Scrap sale of damaged goods (#${target.id}, ${resolveQty} pcs)`,
+          lines: [
+            { finHeadId: await cashHead(tx), amount: scrapAmount, type: 'DR' },
+            { finHeadId: await systemHead(tx, SCRAP_INCOME), amount: scrapAmount, type: 'CR' },
+          ],
         });
-
-        // 2. Debit Cash
-        const cashInTillHead = await tx.accountHead.findUnique({ where: { headName: 'Cash in Till' } });
-        if (cashInTillHead) {
-          await tx.ledgerEntry.create({
-            data: {
-              accountHeadId: cashInTillHead.id,
-              description: `Scrap Sale: ${resolveQty} units`,
-              debit: amount,
-              credit: 0,
-              referenceId: sale.invoiceNumber
-            }
-          });
-        }
-
-        // 3. Credit Scrap Revenue (or Sales Revenue)
-        const revenueHead = await tx.accountHead.findFirst({
-          where: { headName: 'Sales Revenue' } // Or Scrap Revenue if you create one
+        await post(tx, {
+          ...base,
+          description: `Cost of scrapped goods (#${target.id})`,
+          lines: [
+            { finHeadId: await systemHead(tx, INVENTORY_LOSS), amount: value, type: 'DR' },
+            { finHeadId: await systemHead(tx, HEADS.INVENTORY), amount: value, type: 'CR' },
+          ],
         });
-        if (revenueHead) {
-          await tx.ledgerEntry.create({
-            data: {
-              accountHeadId: revenueHead.id,
-              description: `Scrap Sale: ${resolveQty} units`,
-              debit: 0,
-              credit: amount,
-              referenceId: sale.invoiceNumber
-            }
-          });
+      } else if (status === 'RESTOCKED') {
+        if (target.productRecId) {
+          await tx.productRec.update({ where: { id: target.productRecId }, data: { currentStock: { increment: resolveQty } } });
         }
       }
 
-      return updatedRecord;
+      return tx.damagedStock.update({
+        where: { id: target.id },
+        data: { status, sellerRecId, resolvedAmount: status === 'SCRAP_SALE' ? scrapAmount : 0 },
+        include: { productRec: true, sellerRec: true }
+      });
     });
 
-    res.json(result);
+    res.json(present(result));
   } catch (error: any) {
+    if (error?.status === 400) return res.status(400).json({ error: error.message });
+    console.error('[wastage] resolve failed:', error);
     res.status(500).json({ error: 'Failed to resolve damaged stock' });
   }
 });
 
-// PUT revert resolved stock
+// PUT revert a resolution back to QUARANTINED
 router.put('/revert/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-
-    const damagedStock = await prisma.damagedStock.findUnique({
-      where: { id: parseInt(id) }
-    });
-
-    if (!damagedStock || damagedStock.status === 'QUARANTINED') {
+    const item = await prisma.damagedStock.findFirst({ where: { id: Number(req.params.id), ...getTenantFilter(req) } });
+    if (!item || item.status === 'QUARANTINED') {
       return res.status(400).json({ error: 'Item not found or not resolved' });
     }
-
-    const previousStatus = damagedStock.status;
-    const qty = damagedStock.quantity;
-
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. Update status back to QUARANTINED
-      const revertedRecord = await tx.damagedStock.update({
-        where: { id: parseInt(id) },
-        data: { status: 'QUARANTINED' }
-      });
-
-      // 2. Reverse Ledger impact
-      if (previousStatus === 'RETURNED') {
-        const vendor = await tx.vendor.findUnique({ where: { id: damagedStock.vendorId! } });
-        const product = await tx.product.findUnique({ where: { id: damagedStock.productId } });
-        const value = (product?.costPrice || 0) * qty;
-
-        if (vendor) {
-          // Reverse: Credit Vendor Account
-          await tx.ledgerEntry.create({
-            data: {
-              accountHeadId: vendor.accountHeadId,
-              description: `REVERSAL: Return of damaged goods: ${qty} units`,
-              debit: 0,
-              credit: value,
-              referenceId: `DAMAGED-${damagedStock.id}-REV`
-            }
-          });
-        }
-      } else if (previousStatus === 'WRITTEN_OFF') {
-        const lossAccount = await tx.accountHead.findFirst({
-          where: { headName: 'Inventory Loss', headType: 'EXPENSE' }
-        });
-        const product = await tx.product.findUnique({ where: { id: damagedStock.productId } });
-        const value = (product?.costPrice || 0) * qty;
-
-        if (lossAccount) {
-          // Reverse: Credit Expense Account
-          await tx.ledgerEntry.create({
-            data: {
-              accountHeadId: lossAccount.id,
-              description: `REVERSAL: Written off damaged goods: ${qty} units`,
-              debit: 0,
-              credit: value,
-              referenceId: `DAMAGED-${damagedStock.id}-REV`
-            }
-          });
-        }
-      } else if (previousStatus === 'SCRAP_SALE') {
-        // Find the sale. It should start with SCRAP-${id}- or SCRAP-
-        const sale = await tx.sale.findFirst({
-          where: { 
-            invoiceNumber: { startsWith: 'SCRAP-' },
-            saleItems: { some: { productId: damagedStock.productId, quantity: qty } }
-          },
-          orderBy: { date: 'desc' }
-        });
-        
-        const amount = sale ? sale.total : 0;
-
-        const cashInTillHead = await tx.accountHead.findUnique({ where: { headName: 'Cash in Till' } });
-        const revenueHead = await tx.accountHead.findFirst({ where: { headName: 'Sales Revenue' } });
-
-        if (cashInTillHead && amount > 0) {
-          // Reverse: Credit Cash
-          await tx.ledgerEntry.create({
-            data: {
-              accountHeadId: cashInTillHead.id,
-              description: `REVERSAL: Scrap Sale: ${qty} units`,
-              debit: 0,
-              credit: amount,
-              referenceId: `SCRAP-${damagedStock.id}-REV`
-            }
-          });
-        }
-
-        if (revenueHead && amount > 0) {
-          // Reverse: Debit Revenue
-          await tx.ledgerEntry.create({
-            data: {
-              accountHeadId: revenueHead.id,
-              description: `REVERSAL: Scrap Sale: ${qty} units`,
-              debit: amount,
-              credit: 0,
-              referenceId: `SCRAP-${damagedStock.id}-REV`
-            }
-          });
-        }
-        
-        // Optional: cancel the sale if we found it
-        if (sale) {
-           await tx.sale.update({
-             where: { id: sale.id },
-             data: { paymentStatus: 'REFUNDED' }
-           });
-        }
+    if (item.status === 'RESTOCKED' && item.productRecId) {
+      const p = await prisma.productRec.findUnique({ where: { id: item.productRecId } });
+      if (p && Number(p.currentStock || 0) < item.quantity) {
+        return res.status(400).json({ error: `Cannot undo: only ${p.currentStock} pcs of "${p.productName}" are left in stock.` });
       }
-
-      return revertedRecord;
+    }
+    const result = await prisma.$transaction(async (tx) => {
+      await unpost(tx, 'DAMAGE', item.id);
+      if (item.status === 'RESTOCKED' && item.productRecId) {
+        await tx.productRec.update({ where: { id: item.productRecId }, data: { currentStock: { decrement: item.quantity } } });
+      }
+      return tx.damagedStock.update({
+        where: { id: item.id },
+        data: { status: 'QUARANTINED', resolvedAmount: 0 },
+        include: { productRec: true, sellerRec: true }
+      });
     });
-
-    res.json(result);
+    res.json(present(result));
   } catch (error: any) {
+    console.error('[wastage] revert failed:', error);
     res.status(500).json({ error: 'Failed to revert damaged stock resolution' });
   }
 });

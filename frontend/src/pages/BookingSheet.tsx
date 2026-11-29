@@ -1,3 +1,4 @@
+import { nameWithColour } from '../utils/colour';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Search, ShoppingCart, Plus, Minus, Trash2, CreditCard, Banknote, X, User, Barcode, CheckCircle, RotateCcw, Pause, ClipboardList, PackageCheck } from 'lucide-react';
 import TimeclockModal from '../components/TimeclockModal';
@@ -107,12 +108,15 @@ const BookingSheet: React.FC = () => {
     toastTimeoutRef.current = setTimeout(() => setScanToast(null), 3000);
   };
 
+  // Products use retailPrice; this screen prices in pieces (pack size 1).
+  const toBookingProduct = (p: any) => ({ ...p, productName: nameWithColour(p), salePrice: Number(p.retailPrice ?? p.salePrice ?? 0), packSize: 1 });
+
   // Hardware Barcode Scanner integration
   const handleBarcodeScan = async (scannedBarcode: string) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/products/search?barcode=${encodeURIComponent(scannedBarcode)}`);
+      const res = await fetch(`/api/products/search?barcode=${encodeURIComponent(scannedBarcode)}`);
       if (res.ok) {
-        const prod = await res.json();
+        const prod = toBookingProduct(await res.json());
         addProductToCart(prod);
         playBeep();
         showScanToast(`Scanned: ${prod.productName}`, 'success');
@@ -156,8 +160,8 @@ const BookingSheet: React.FC = () => {
 
   const fetchProducts = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/products');
-      if (res.ok) setProducts(await res.json());
+      const res = await fetch('/api/products');
+      if (res.ok) setProducts((await res.json()).map(toBookingProduct));
     } catch (e) {
       console.error(e);
     }
@@ -165,7 +169,7 @@ const BookingSheet: React.FC = () => {
 
   const fetchCustomers = async (autoSelectId?: number) => {
     try {
-      const res = await fetch('http://localhost:3000/api/customers');
+      const res = await fetch('/api/customers');
       if (res.ok) {
         const data = await res.json();
         setCustomers(data);
@@ -178,7 +182,7 @@ const BookingSheet: React.FC = () => {
 
   const fetchCustomerBalance = async (id: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/customers/${id}/balance`);
+      const res = await fetch(`/api/customers/${id}/balance`);
       if (res.ok) {
         const data = await res.json();
         setCustomerBalance(data.balance);
@@ -190,18 +194,19 @@ const BookingSheet: React.FC = () => {
 
   const fetchMasterData = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/master-data');
+      const res = await fetch('/api/master-data');
       if (res.ok) {
         const data = await res.json();
         setEmployees(data.employees || []);
-        setFinHeads(data.finHeads || []);
+        const cashRes = await fetch('/api/finance/cash-accounts');
+        const cash = cashRes.ok ? await cashRes.json() : [];
+        setFinHeads(cash);
+        const def = cash.find((h: any) => h.isDefault) || cash[0];
+        if (def && !finHeadId) setFinHeadId(def.id);
         setCategories(data.pCats || data.categories || []);
         setLocations(data.locations || []);
         if (data.locations && data.locations.length > 0) {
           setSelectedLocationId(data.locations[0].id);
-        }
-        if (data.finHeads && data.finHeads.length > 0 && !finHeadId) {
-          setFinHeadId(data.finHeads[0].id);
         }
       }
     } catch (e) {
@@ -213,7 +218,7 @@ const BookingSheet: React.FC = () => {
     e.preventDefault();
     if (!newFinHeadName.trim()) return;
     try {
-      const res = await fetch('http://localhost:3000/api/finance/heads', {
+      const res = await fetch('/api/finance/heads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: newFinHeadName.trim() })
@@ -235,7 +240,7 @@ const BookingSheet: React.FC = () => {
 
   const fetchBookings = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/bookings');
+      const res = await fetch('/api/bookings');
       if (res.ok) setOpenBookings(await res.json());
     } catch (e) {
       console.error(e);
@@ -415,6 +420,10 @@ const BookingSheet: React.FC = () => {
         invoiceNumber: refNumber || `BKG-${Date.now().toString().slice(-6)}`,
         subtotal: grossTotal,
         discountAmount: itemDiscountsTotal + lossDiscountAmount,
+        billDiscount: lossDiscountAmount,
+        expenseAmount: Number(expense) || 0,
+        advancePayment: advanceValue,
+        finHeadId: finHeadId || undefined,
         taxAmount: 0,
         total: totalAmount,
         paymentMethod,
@@ -428,13 +437,15 @@ const BookingSheet: React.FC = () => {
           productId: item.id,
           quantity: item.cartQuantity,
           unitPrice: item.rate,
+          unitType: 'PIECE',
           totalPrice: item.netAmount,
+          discPercent: item.discountPercent,
           discountPercent: item.discountPercent,
           discountAmount: item.discountAmount
         }))
       };
 
-      const res = await fetch('http://localhost:3000/api/bookings', {
+      const res = await fetch('/api/bookings', {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
@@ -444,7 +455,7 @@ const BookingSheet: React.FC = () => {
       });
 
       if (res.ok) {
-        alert('🎉 Order Booked Successfully! Inventory reserved.');
+        alert('Order booked successfully.' + (advanceValue > 0 ? ` Advance of Rs. ${advanceValue.toLocaleString()} added to the customer's account.` : ''));
         setCart([]);
         setRefNumber(`BKG-${Date.now().toString().slice(-6)}`);
         setRemarks('');
@@ -469,12 +480,14 @@ const BookingSheet: React.FC = () => {
   const handleFulfillBooking = async (bookingId: number) => {
     if (!window.confirm('Are you sure you want to fulfill this booking into an active sale?')) return;
     try {
-      const res = await fetch(`http://localhost:3000/api/bookings/${bookingId}/fulfill`, {
+      const res = await fetch(`/api/bookings/${bookingId}/fulfill`, {
         method: 'POST'
       });
       if (res.ok) {
-        alert('Booking fulfilled and converted to Sale!');
+        const sale = await res.json().catch(() => ({}));
+        alert(`Booking delivered. Sale ${sale.invoiceNumber || ''} created and stock updated.`);
         fetchBookings();
+        fetchProducts();
       } else {
         const err = await res.json();
         alert('Fulfillment error: ' + (err.error || 'Failed'));
@@ -487,13 +500,13 @@ const BookingSheet: React.FC = () => {
   const handleCreateCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch('http://localhost:3000/api/customers', {
+      const res = await fetch('/api/customers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: newCustomer.name,
+          custName: newCustomer.name,
           phone: newCustomer.phone,
-          initialBalance: newCustomer.initialBalance ? Number(newCustomer.initialBalance) : 0
+          openingBalance: newCustomer.initialBalance ? Number(newCustomer.initialBalance) : 0
         })
       });
       if (res.ok) {
@@ -501,9 +514,13 @@ const BookingSheet: React.FC = () => {
         setShowAddCustomerModal(false);
         setNewCustomer({ name: '', phone: '', initialBalance: '' });
         fetchCustomers(data.id);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert('Could not add customer: ' + (err.error || `server error ${res.status}`));
       }
     } catch (e) {
       console.error(e);
+      alert('Could not add customer: the server could not be reached.');
     }
   };
 

@@ -20,7 +20,7 @@ const FormulaRecord: React.FC = () => {
 
   const fetchFormulas = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/formulas');
+      const res = await fetch('/api/formulas');
       const data = await res.json();
       setFormulas(data);
     } catch (e) {
@@ -49,7 +49,7 @@ const FormulaRecord: React.FC = () => {
     
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:3000/api/formulas', {
+      const res = await fetch('/api/formulas', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, components })
@@ -72,7 +72,7 @@ const FormulaRecord: React.FC = () => {
   const handleDelete = async (id: number) => {
     if (!confirm('Are you sure?')) return;
     try {
-      await fetch(`http://localhost:3000/api/formulas/${id}`, { method: 'DELETE' });
+      await fetch(`/api/formulas/${id}`, { method: 'DELETE' });
       fetchFormulas();
     } catch (e) {
       console.error(e);

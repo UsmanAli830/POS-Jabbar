@@ -14,16 +14,9 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [expiresAt, setExpiresAt] = useState<string | undefined>(undefined);
 
-  const getApiHost = () => {
-    if (typeof window !== 'undefined') {
-      return `http://${window.location.hostname}:3000`;
-    }
-    return 'http://localhost:3000';
-  };
-
   const checkLicenseStatus = async () => {
     try {
-      const res = await fetch(`${getApiHost()}/api/license/status`);
+      const res = await fetch('/api/license/status');
       if (res.ok) {
         const data = await res.json();
         setExpiresAt(data.expiresAt);
@@ -38,7 +31,9 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  // Global fetch interceptor to automatically route multi-device host and catch 403 LICENSE_EXPIRED
+  // Global fetch interceptor that catches 403 LICENSE_EXPIRED.
+  // All API calls use relative "/api/..." URLs, so they reach whichever PC is
+  // serving the app (works on the server PC and on other counters on the LAN).
   // NOTE: The initial license check is intentionally NOT called on mount.
   // Lockout is triggered in two controlled ways only:
   //   1. At login time — LoginGate detects LICENSE_EXPIRED and renders <Lockout>
@@ -47,17 +42,7 @@ export const LicenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const originalFetch = window.fetch;
 
     window.fetch = async (...args: Parameters<typeof fetch>) => {
-      let [resource, config] = args;
-
-      // 1. Multi-Device Host Resolution: Rewrite localhost:3000 to current host IP/domain
-      if (typeof resource === 'string' && resource.startsWith('http://localhost:3000')) {
-        const currentHostname = window.location.hostname || 'localhost';
-        resource = resource.replace('http://localhost:3000', `http://${currentHostname}:3000`);
-      } else if (resource instanceof Request && resource.url.startsWith('http://localhost:3000')) {
-        const currentHostname = window.location.hostname || 'localhost';
-        const newUrl = resource.url.replace('http://localhost:3000', `http://${currentHostname}:3000`);
-        resource = new Request(newUrl, resource);
-      }
+      const [resource, config] = args;
 
       try {
         const response = await originalFetch(resource, config);

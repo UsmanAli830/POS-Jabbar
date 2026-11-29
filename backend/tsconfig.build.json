@@ -15,6 +15,8 @@
     "config.ts",
     "routes/**/*.ts",
     "middleware/**/*.ts",
+    "services/**/*.ts",
+    "utils/**/*.ts",
     "license/**/*.ts",
     "scripts/backup.ts",
     "prisma/seed.ts"

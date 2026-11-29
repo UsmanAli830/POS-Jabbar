@@ -4,6 +4,24 @@ import { getTenantCompanyId } from '../middleware/auth';
 
 const router = Router();
 
+// Lists owned by one store. Renaming/deleting one requires it to belong to the
+// caller's store (or be a shared row with no store).
+const STORE_OWNED: Record<string, string> = {
+  pCat: 'pCat', subCat: 'subCat', location: 'location', zone: 'zone',
+  route: 'route', area: 'areaRecord', areaRecord: 'areaRecord',
+};
+
+async function ownedByCaller(req: any, type: string, id: number): Promise<boolean> {
+  const model = STORE_OWNED[type];
+  if (!model) return true;
+  const tenantCompanyId = getTenantCompanyId(req);
+  if (!tenantCompanyId) return true;
+  const row = await (prisma as any)[model].findFirst({
+    where: { id, OR: [{ companyId: tenantCompanyId }, { companyId: null }] },
+  });
+  return Boolean(row);
+}
+
 // POST /api/master-data-post - Create master data record
 router.post('/', async (req, res) => {
   try {
@@ -28,6 +46,12 @@ router.post('/', async (req, res) => {
       case 'company': {
         const existing = await prisma.brand.findFirst({ where: { name: trimmedName, companyId: tenantCompanyId ?? null } });
         createdRecord = existing || await prisma.brand.create({ data: { name: trimmedName, companyId: tenantCompanyId ?? null } });
+        break;
+      }
+      case 'color': {
+        // Product colour, one list per store. Re-adding an existing name reuses it.
+        const existing = await prisma.color.findFirst({ where: { name: trimmedName, companyId: tenantCompanyId ?? null } });
+        createdRecord = existing || await prisma.color.create({ data: { name: trimmedName, companyId: tenantCompanyId ?? null } });
         break;
       }
       case 'location':
@@ -109,6 +133,9 @@ router.put('/:type/:id', async (req, res) => {
     }
 
     const trimmedName = name.trim();
+    if (!(await ownedByCaller(req, type, recordId))) {
+      return res.status(404).json({ error: 'Record not found.' });
+    }
     let updatedRecord;
 
     switch (type) {
@@ -131,6 +158,15 @@ router.put('/:type/:id', async (req, res) => {
         const brand = await prisma.brand.findFirst({ where: { id: recordId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } });
         if (!brand) return res.status(404).json({ error: 'Brand not found.' });
         updatedRecord = await prisma.brand.update({ where: { id: recordId }, data: { name: trimmedName } });
+        break;
+      }
+      case 'color': {
+        const tenantCompanyId = getTenantCompanyId(req);
+        const color = await prisma.color.findFirst({ where: { id: recordId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } });
+        if (!color) return res.status(404).json({ error: 'Colour not found.' });
+        const clash = await prisma.color.findFirst({ where: { name: trimmedName, companyId: color.companyId, NOT: { id: recordId } } });
+        if (clash) return res.status(409).json({ error: `Colour "${trimmedName}" already exists.` });
+        updatedRecord = await prisma.color.update({ where: { id: recordId }, data: { name: trimmedName } });
         break;
       }
       case 'location':
@@ -176,6 +212,10 @@ router.delete('/:type/:id', async (req, res) => {
       return res.status(400).json({ error: 'Invalid ID format' });
     }
 
+    if (!(await ownedByCaller(req, type, recordId))) {
+      return res.status(404).json({ error: 'Record not found.' });
+    }
+
     let deletedRecord;
     switch (type) {
       case 'pCat':
@@ -207,6 +247,15 @@ router.delete('/:type/:id', async (req, res) => {
         if (!brand) return res.status(404).json({ error: 'Brand not found.' });
         await prisma.productRec.updateMany({ where: { brandId: recordId }, data: { brandId: null } });
         deletedRecord = await prisma.brand.delete({ where: { id: recordId } });
+        break;
+      }
+      case 'color': {
+        // Products keep existing with no colour.
+        const tenantCompanyId = getTenantCompanyId(req);
+        const color = await prisma.color.findFirst({ where: { id: recordId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } });
+        if (!color) return res.status(404).json({ error: 'Colour not found.' });
+        await prisma.productRec.updateMany({ where: { colorId: recordId }, data: { colorId: null } });
+        deletedRecord = await prisma.color.delete({ where: { id: recordId } });
         break;
       }
       case 'zone':

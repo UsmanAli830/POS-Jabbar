@@ -37,9 +37,9 @@ const Dashboard: React.FC = () => {
   const fetchAnalytics = async () => {
     try {
       const [kpiRes, revExpRes, prodRes] = await Promise.all([
-        fetch('http://localhost:3000/api/analytics/kpis'),
-        fetch('http://localhost:3000/api/analytics/revenue-expense-30d'),
-        fetch('http://localhost:3000/api/analytics/top-products')
+        fetch('/api/analytics/kpis'),
+        fetch('/api/analytics/revenue-expense-30d'),
+        fetch('/api/analytics/top-products')
       ]);
       
       if (kpiRes.ok) setKpis(await kpiRes.json());

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Save, UserCheck, Check, DollarSign, X, Printer, Calendar, Users, CheckCircle, CircleDollarSign } from 'lucide-react';
+import { Save, UserCheck, Check, DollarSign, X, Printer, Calendar, Users, CheckCircle, CircleDollarSign, Trash2 } from 'lucide-react';
 import { AgGridReact } from 'ag-grid-react';
 import 'ag-grid-community/styles/ag-grid.css';
 import 'ag-grid-community/styles/ag-theme-alpine.css';
@@ -74,9 +74,27 @@ const PayrollDashboard: React.FC = () => {
     fetchAttendanceSummary();
   }, [selectedMonth, selectedYear]);
 
+  /** Deletes a salary payment or an advance entered by mistake (its cash entry is reversed). */
+  const handleDeleteHistory = async (item: any) => {
+    const isSal = item.type === 'SALARY';
+    const what = isSal ? 'this salary payment' : 'this advance';
+    if (!window.confirm(`Delete ${what} of Rs. ${(item.netAmount || item.amount || 0).toLocaleString()}? The cash entry will be reversed.${isSal ? ' Advances it cleared become pending again.' : ''}`)) return;
+    try {
+      const res = await fetch(isSal ? `/api/hr/salary/${item.id}` : `/api/hr/advance/${item.id}`, { method: 'DELETE' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert('Could not delete: ' + (body.error || `server error ${res.status}`));
+        return;
+      }
+      await fetchEmployees();
+    } catch {
+      alert('Could not delete: the server could not be reached.');
+    }
+  };
+
   const fetchEmployees = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/hr/employees');
+      const res = await fetch('/api/hr/employees');
       if (res.ok) {
         setEmployees(await res.json());
       }
@@ -87,7 +105,7 @@ const PayrollDashboard: React.FC = () => {
 
   const fetchAttendanceSummary = async () => {
     try {
-      const res = await fetch(`http://localhost:3000/api/hr/attendance/monthly-summary?month=${selectedMonth}&year=${selectedYear}`);
+      const res = await fetch(`/api/hr/attendance/monthly-summary?month=${selectedMonth}&year=${selectedYear}`);
       if (res.ok) {
         setAttendanceSummaries(await res.json());
       }
@@ -170,7 +188,7 @@ const PayrollDashboard: React.FC = () => {
       const otRate = Number(overtimeRate) || 0;
       const otPay = otHrs * otRate;
 
-      const res = await fetch(`http://localhost:3000/api/hr/employees/${selectedRows[0].id}/salary`, {
+      const res = await fetch(`/api/hr/employees/${selectedRows[0].id}/salary`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -549,7 +567,14 @@ const PayrollDashboard: React.FC = () => {
                         </div>
 
                         {/* Actions */}
-                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                          <button
+                            onClick={() => handleDeleteHistory(item)}
+                            title={item.type === 'SALARY' ? 'Delete this salary payment' : 'Delete this advance'}
+                            style={{ padding: '3px 8px', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '4px', height: '22px', background: '#fff', color: '#b91c1c', border: '1px solid #fca5a5', borderRadius: '4px', cursor: 'pointer', fontWeight: 700 }}
+                          >
+                            <Trash2 size={11} /> Delete
+                          </button>
                           <button 
                             className="btn btn-secondary" 
                             style={{ padding: '3px 8px', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '4px', height: '22px' }}

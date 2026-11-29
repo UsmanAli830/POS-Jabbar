@@ -25,7 +25,7 @@ const AssetManagement: React.FC = () => {
 
   const fetchAssets = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/assets');
+      const res = await fetch('/api/assets');
       if (res.ok) setAssets(await res.json());
     } catch (e) {
       console.error(e);
@@ -34,7 +34,7 @@ const AssetManagement: React.FC = () => {
 
   const fetchAssetTypes = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/assets/types');
+      const res = await fetch('/api/assets/types');
       if (res.ok) setAssetTypes(await res.json());
     } catch (e) {
       console.error(e);
@@ -43,7 +43,7 @@ const AssetManagement: React.FC = () => {
 
   const fetchEmployees = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/hr/employees');
+      const res = await fetch('/api/hr/employees');
       if (res.ok) setEmployees(await res.json());
     } catch (e) {
       console.error(e);
@@ -77,7 +77,7 @@ const AssetManagement: React.FC = () => {
     e.preventDefault();
     if (formMode === 'VIEW' || formMode === 'DISABLED') return;
     try {
-      const url = formMode === 'CREATE' ? 'http://localhost:3000/api/assets' : `http://localhost:3000/api/assets/${selectedRows[0].id}`;
+      const url = formMode === 'CREATE' ? '/api/assets' : `/api/assets/${selectedRows[0].id}`;
       const method = formMode === 'CREATE' ? 'POST' : 'PUT';
 
       const res = await fetch(url, {
@@ -108,7 +108,7 @@ const AssetManagement: React.FC = () => {
     if (selectedRows.length !== 1) return;
     if (!window.confirm('Delete this asset?')) return;
     try {
-      const res = await fetch(`http://localhost:3000/api/assets/${selectedRows[0].id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/assets/${selectedRows[0].id}`, { method: 'DELETE' });
       if (res.ok) {
         alert('Deleted successfully');
         resetForm();

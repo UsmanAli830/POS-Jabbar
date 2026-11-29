@@ -213,12 +213,13 @@ describe('Nested Permission QA Validation Suite', () => {
     });
 
     it('allows PUT /api/sales/:id when employee has pos:edit / allow-bill-editing permission', async () => {
+      // A bill edit must keep at least one item (an empty bill is cancelled instead).
+      const prod = await prisma.productRec.findFirst({ where: { companyId } });
       const res = await request(app)
         .put(`/api/sales/${saleId}`)
         .set('Authorization', `Bearer ${staffTokenWithEdit}`)
         .send({
-          totalAmount: 300,
-          details: []
+          items: [{ productId: prod!.id, quantity: 2, unitPrice: 150 }]
         });
 
       expect(res.status).toBe(200);
@@ -241,12 +242,12 @@ describe('Nested Permission QA Validation Suite', () => {
     });
 
     it('allows PUT /api/purchases/:id when employee has purchase:edit permission', async () => {
+      const prod = await prisma.productRec.findFirst({ where: { companyId } });
       const res = await request(app)
         .put(`/api/purchases/${purchaseId}`)
         .set('Authorization', `Bearer ${staffTokenWithEdit}`)
         .send({
-          totalAmount: 1500,
-          details: []
+          items: [{ productId: prod!.id, quantity: 10, costPrice: 150 }]
         });
 
       expect(res.status).toBe(200);

@@ -134,6 +134,7 @@ interface EmployeeItem {
   username: string;
   phone?: string;
   isAdmin: boolean;
+  role?: string;
   postRec?: { id: number; title: string };
   permissions?: Array<{ id: number; pageRoute: string; isAllowed: boolean }>;
 }
@@ -149,7 +150,7 @@ const AdminPermissions: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const isAdmin = user?.isAdmin || user?.role === 'ADMIN' || user?.username === 'admin';
+  const isAdmin = user?.isAdmin || user?.role === 'ADMIN';
 
   useEffect(() => {
     if (isAdmin && token) {
@@ -455,7 +456,7 @@ const AdminPermissions: React.FC = () => {
           <div style={{ flex: 1, overflowY: 'auto', padding: '8px' }}>
             {filteredEmployees.map(emp => {
               const isSelected = emp.id === selectedEmployeeId;
-              const isEmpAdmin = emp.isAdmin || emp.username === 'admin';
+              const isEmpAdmin = emp.isAdmin || emp.role === 'ADMIN';
               return (
                 <div 
                   key={emp.id}
@@ -576,7 +577,7 @@ const AdminPermissions: React.FC = () => {
                     display: 'flex', 
                     alignItems: 'center', 
                     gap: '8px', 
-                    cursor: selectedEmployee.username === 'admin' ? 'not-allowed' : 'pointer',
+                    cursor: selectedEmployee.role === 'ADMIN' ? 'not-allowed' : 'pointer',
                     background: selectedIsAdmin ? '#ede9fe' : '#f1f5f9',
                     border: selectedIsAdmin ? '1px solid #c4b5fd' : '1px solid #cbd5e1',
                     padding: '6px 12px',
@@ -588,7 +589,7 @@ const AdminPermissions: React.FC = () => {
                     <input 
                       type="checkbox" 
                       checked={selectedIsAdmin} 
-                      disabled={selectedEmployee.username === 'admin'}
+                      disabled={selectedEmployee.role === 'ADMIN'}
                       onChange={e => {
                         setSelectedIsAdmin(e.target.checked);
                         if (e.target.checked) {

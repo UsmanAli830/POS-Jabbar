@@ -1,6 +1,6 @@
 /* Master Enterprise Theme: Dark Slate & Electric Blue System */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@500;600;700;800&display=swap');
+/* (Font import moved to styles.css: an @import must come first in the final stylesheet.) */
 
 :root {
   /* Core Slate & Electric Blue Palette */

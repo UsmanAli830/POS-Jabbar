@@ -1,16 +1,24 @@
 import { Router } from 'express';
 import prisma from '../db';
-import { requirePermission, getTenantFilter } from '../middleware/auth';
+import { lineCost } from '../utils/cost';
+import { requirePermission, getTenantFilter, getTenantCompanyId } from '../middleware/auth';
+import { post, unpost, unpostLegacyByDescription, cashHead } from '../services/ledger';
 
 const router = Router();
 
+// Date-only values ("2026-11-01") are whole LOCAL days: from 00:00 of the
+// start day to 23:59:59 of the end day (parsing them as UTC dropped the first
+// hours of the start day in Pakistan time).
 const parseDates = (req: any) => {
-  const start = req.query.startDate ? new Date(req.query.startDate as string) : new Date(0);
-  let end = req.query.endDate ? new Date(req.query.endDate as string) : new Date();
-  
-  if (req.query.endDate && !(req.query.endDate as string).includes('T')) {
-    end = new Date(end.setHours(23, 59, 59, 999));
-  }
+  const day = (v: string, endOfDay: boolean) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+      const [y, m, d] = v.split('-').map(Number);
+      return endOfDay ? new Date(y, m - 1, d, 23, 59, 59, 999) : new Date(y, m - 1, d, 0, 0, 0, 0);
+    }
+    return new Date(v);
+  };
+  const start = req.query.startDate ? day(String(req.query.startDate), false) : new Date(0);
+  const end = req.query.endDate ? day(String(req.query.endDate), true) : new Date();
   return { start, end };
 };
 
@@ -300,12 +308,10 @@ router.get('/inventory', async (req, res) => {
 // 4. Financial & Profit/Loss Report
 router.get('/financials', async (req, res) => {
   try {
-    const customers = await prisma.customerRec.findMany({
-      include: { finHead: { include: { cashFlowDtls: true } } }
+    const customers = await prisma.customerRec.findMany({ where: getTenantFilter(req), include: { finHead: { include: { cashFlowDtls: true } } }
     });
 
-    const vendors = await prisma.sellerRec.findMany({
-      include: { finHead: { include: { cashFlowDtls: true } } }
+    const vendors = await prisma.sellerRec.findMany({ where: getTenantFilter(req), include: { finHead: { include: { cashFlowDtls: true } } }
     });
 
     let totalAR = 0;
@@ -330,8 +336,7 @@ router.get('/financials', async (req, res) => {
       if (bal > 0) totalAP += bal;
     }
 
-    const sales = await prisma.saleMain.findMany({
-      include: { details: { include: { productRec: true } } }
+    const sales = await prisma.saleMain.findMany({ where: getTenantFilter(req), include: { details: { include: { productRec: true } } }
     });
 
     let totalSalesRevenue = 0;
@@ -340,14 +345,11 @@ router.get('/financials', async (req, res) => {
     for (const s of sales) {
       totalSalesRevenue += (s.totalAmount || 0);
       for (const d of s.details) {
-        const qty = d.qty || 0;
-        const cost = d.productRec ? (d.productRec.costPrice || 0) : 0;
-        totalCOGS += (qty * cost);
+        totalCOGS += lineCost(d);
       }
     }
 
-    const expensesAgg = await prisma.expenceRecord.aggregate({
-      _sum: { amount: true }
+    const expensesAgg = await prisma.expenceRecord.aggregate({ where: getTenantFilter(req), _sum: { amount: true }
     });
     const totalExpenses = expensesAgg._sum.amount || 0;
     const netProfit = totalSalesRevenue - totalCOGS - totalExpenses;
@@ -360,11 +362,11 @@ router.get('/financials', async (req, res) => {
     thirtyDaysAgo.setHours(0, 0, 0, 0);
 
     const recentSales = await prisma.saleMain.findMany({
-      where: { date: { gte: thirtyDaysAgo, lte: today } }
+      where: { ...getTenantFilter(req), date: { gte: thirtyDaysAgo, lte: today } }
     });
 
     const recentExpenses = await prisma.expenceRecord.findMany({
-      where: { date: { gte: thirtyDaysAgo, lte: today } }
+      where: { ...getTenantFilter(req), date: { gte: thirtyDaysAgo, lte: today } }
     });
 
     const dayGroup: Record<string, { date: string; revenue: number; expense: number }> = {};
@@ -405,8 +407,7 @@ router.get('/financials', async (req, res) => {
 // 5. Customer & Vendor Ledger Report
 router.get('/customers', async (req, res) => {
   try {
-    const customers = await prisma.customerRec.findMany({
-      include: {
+    const customers = await prisma.customerRec.findMany({ where: getTenantFilter(req), include: {
         saleMains: true,
         finHead: { include: { cashFlowDtls: true } }
       },
@@ -440,8 +441,7 @@ router.get('/customers', async (req, res) => {
 
 router.get('/vendors', async (req, res) => {
   try {
-    const vendors = await prisma.sellerRec.findMany({
-      include: {
+    const vendors = await prisma.sellerRec.findMany({ where: getTenantFilter(req), include: {
         purMains: true,
         finHead: { include: { cashFlowDtls: true } }
       },
@@ -478,45 +478,82 @@ router.get('/payroll', async (req, res) => {
   try {
     const month = req.query.month ? Number(req.query.month) : (new Date().getMonth() + 1);
     const year = req.query.year ? Number(req.query.year) : new Date().getFullYear();
+    const store = getTenantFilter(req);
 
-    const employees = await prisma.employee.findMany();
+    const employees = await prisma.employeeRec.findMany({
+      where: { ...getTenantFilter(req), ...store, role: { not: 'SUPER_ADMIN' } },
+      include: {
+        postRec: true,
+        salaries: { where: { month, year } },
+        advanceSalaries: { where: { status: 'PENDING_ADJUSTMENT' } }
+      },
+      orderBy: { name: 'asc' }
+    });
     let totalPayrollExpense = 0;
 
     const list = employees.map(emp => {
-      const base = emp.baseSalary || 0;
-      const bonus = 0;
-      const deductions = 0;
-      const net = base + bonus - deductions;
-
-      totalPayrollExpense += net;
-
+      const paid = emp.salaries.reduce((s, x) => s + (x.netAmount || 0), 0);
+      const cost = emp.salaries.reduce((s, x) => s + (x.expenseAmount || x.netAmount || 0), 0);
+      const deductions = emp.salaries.reduce((s, x) => s + (x.deduction || 0), 0);
+      const bonus = emp.salaries.reduce((s, x) => s + (x.extraIncentive || 0) + (x.overtimeHours || 0) * (x.overtimeRate || 0), 0);
+      totalPayrollExpense += cost;
       return {
         id: emp.id,
         name: emp.name,
-        role: emp.role,
+        role: emp.postRec?.title || emp.role,
         month,
         year,
-        baseSalary: base,
+        baseSalary: emp.baseSalary || 0,
         bonus,
         deductions,
-        netSalary: net,
-        status: 'ACTIVE'
+        netSalary: paid,
+        pendingAdvances: emp.advanceSalaries.reduce((s, a) => s + a.amount, 0),
+        status: emp.isActive === false ? 'INACTIVE' : (emp.salaries.length ? 'PAID' : 'UNPAID')
       };
     });
 
     res.json({
-      summary: {
-        month,
-        year,
-        totalPayrollExpense,
-        employeeCount: employees.length
-      },
+      summary: { month, year, totalPayrollExpense, employeeCount: employees.length },
       employees: list
     });
   } catch (error: any) {
+    console.error('[reports] payroll failed:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
+
+/**
+ * Account statement built from the LEDGER (the same entries that make up the
+ * customer's/vendor's balance everywhere else), so the statement always
+ * matches the live balance. sign: 'DR' for customers (debit raises what they
+ * owe), 'CR' for vendors (credit raises what we owe).
+ */
+async function ledgerStatement(finHeadId: number | null | undefined, opening: number, start: Date, end: Date, sign: 'DR' | 'CR') {
+  const dir = (d: { transactionType: string; amount: number }) => (d.transactionType === sign ? d.amount : -d.amount);
+  if (!finHeadId) return { openingBalance: opening, closingBalance: opening, ledger: [] as any[] };
+  const prior = await prisma.cashFlowDTL.findMany({ where: { finHeadId, cashFlowMain: { date: { lt: start } } } });
+  const openingBalance = opening + prior.reduce((s, d) => s + dir(d), 0);
+  const rows = await prisma.cashFlowDTL.findMany({
+    where: { finHeadId, cashFlowMain: { date: { gte: start, lte: end } } },
+    include: { cashFlowMain: true },
+    orderBy: [{ cashFlowMain: { date: 'asc' } }, { id: 'asc' }]
+  });
+  let bal = openingBalance;
+  const ledger = rows.map(d => {
+    bal += dir(d);
+    const desc = d.cashFlowMain.description || '';
+    const ref = (desc.match(/(INV|PO|RET|PRTN|BKG)-[\w-]+/) || [])[0] || `JV-${d.cashFlowMainId}`;
+    return {
+      date: d.cashFlowMain.date,
+      refNo: ref,
+      description: desc,
+      debit: d.transactionType === 'DR' ? d.amount : 0,
+      credit: d.transactionType === 'CR' ? d.amount : 0,
+      runningBalance: bal
+    };
+  });
+  return { openingBalance, closingBalance: bal, ledger };
+}
 
 // 7. Returns Report
 router.get('/returns', async (req, res) => {
@@ -524,7 +561,7 @@ router.get('/returns', async (req, res) => {
     const { start, end } = parseDates(req);
 
     const manualReturns = await prisma.manualSaleRtnMain.findMany({
-      where: { date: { gte: start, lte: end } },
+      where: { ...getTenantFilter(req), date: { gte: start, lte: end } },
       include: { customerRec: true },
       orderBy: { date: 'desc' }
     });
@@ -564,7 +601,6 @@ router.get('/profit-loss', async (req, res) => {
         ...getTenantFilter(req),
         date: { gte: start, lte: end },
         ...(customerId ? { customerRecId: customerId } : {}),
-        ...(locationId ? { locationId: locationId } : {})
       },
       include: {
         customerRec: true,
@@ -575,7 +611,7 @@ router.get('/profit-loss', async (req, res) => {
 
     // Fetch Expenses
     const expensesRecords = await prisma.expenceRecord.findMany({
-      where: { date: { gte: start, lte: end } }
+      where: { ...getTenantFilter(req), date: { gte: start, lte: end } }
     });
     const totalExpenses = expensesRecords.reduce((sum, e) => sum + (e.amount || 0), 0);
 
@@ -586,7 +622,7 @@ router.get('/profit-loss', async (req, res) => {
         date: { gte: start, lte: end },
         ...(customerId ? { customerRecId: customerId } : {})
       },
-      include: { customerRec: true }
+      include: { customerRec: true, details: true }
     });
 
     // Fetch Purchase Invoices & Returns
@@ -615,11 +651,19 @@ router.get('/profit-loss', async (req, res) => {
     sales.forEach(s => {
       totalSalesRevenue += (s.totalAmount || 0);
       s.details.forEach(d => {
-        const qty = d.qty || 0;
-        const cost = d.productRec ? (d.productRec.costPrice || 0) : 0;
-        totalCOGS += (qty * cost);
+        totalCOGS += lineCost(d);
       });
     });
+
+    // Returns made against a bill already reduced that bill. Quick returns
+    // with no bill reduce revenue (and cost, for goods put back in stock) here.
+    for (const r of salesReturns) {
+      if ((r as any).saleMainId) continue;
+      totalSalesRevenue -= (r.totalAmount || 0);
+      for (const d of (r as any).details || []) {
+        if (!d.isDamaged) totalCOGS -= (d.qty || 0) * (d.costPrice || 0);
+      }
+    }
 
     const grossProfit = totalSalesRevenue - totalCOGS;
     const netProfit = grossProfit - totalExpenses;
@@ -640,7 +684,7 @@ router.get('/profit-loss', async (req, res) => {
 
         let saleCost = 0;
         s.details.forEach(d => {
-          saleCost += (d.qty || 0) * (d.productRec ? (d.productRec.costPrice || 0) : 0);
+          saleCost += lineCost(d);
         });
         dateMap[dateStr].totalCost += saleCost;
       });
@@ -662,7 +706,7 @@ router.get('/profit-loss', async (req, res) => {
     } else if (groupBy === 'customer') {
       const custMap: Record<number, { customerId: number; customerName: string; phone: string; totalPurchased: number; cashPaid: number; returnsValue: number; cogs: number; netProfitGenerated: number }> = {};
 
-      const allCustomers = await prisma.customerRec.findMany();
+      const allCustomers = await prisma.customerRec.findMany({ where: getTenantFilter(req) });
       allCustomers.forEach(c => {
         custMap[c.id] = {
           customerId: c.id,
@@ -697,7 +741,7 @@ router.get('/profit-loss', async (req, res) => {
 
         let sCost = 0;
         s.details.forEach(d => {
-          sCost += (d.qty || 0) * (d.productRec ? (d.productRec.costPrice || 0) : 0);
+          sCost += lineCost(d);
         });
         custMap[cId].cogs += sCost;
       });
@@ -720,7 +764,7 @@ router.get('/profit-loss', async (req, res) => {
     } else if (groupBy === 'vendor') {
       const vendorMap: Record<number, { vendorId: number; vendorName: string; stockPurchased: number; stockSold: number; purchaseReturns: number; vendorCost: number; vendorMargin: number }> = {};
 
-      const allVendors = await prisma.sellerRec.findMany();
+      const allVendors = await prisma.sellerRec.findMany({ where: getTenantFilter(req) });
       allVendors.forEach(v => {
         vendorMap[v.id] = {
           vendorId: v.id,
@@ -754,9 +798,9 @@ router.get('/profit-loss', async (req, res) => {
             if (vendorMap[vId]) {
               const qty = d.qty || 0;
               const lineRev = (d as any).netAmount || (qty * d.price);
-              const lineCost = qty * (d.productRec.costPrice || 0);
+              const lineCostAmt = lineCost(d);
               vendorMap[vId].stockSold += lineRev;
-              vendorMap[vId].vendorCost += lineCost;
+              vendorMap[vId].vendorCost += lineCostAmt;
             }
           }
         });
@@ -801,8 +845,8 @@ router.get('/statement', async (req, res) => {
     }
 
     if (accountType === 'CUSTOMER') {
-      const customer = await prisma.customerRec.findUnique({
-        where: { id: entityId },
+      const customer = await prisma.customerRec.findFirst({
+        where: { id: entityId, ...getTenantFilter(req) },
         include: { finHead: { include: { cashFlowDtls: true } } }
       });
 
@@ -852,7 +896,7 @@ router.get('/statement', async (req, res) => {
         totalSalesRevenue += (s.totalAmount || 0);
         cashPaid += ((s as any).paymentReceived || 0);
         s.details.forEach(d => {
-          totalCOGS += (d.qty || 0) * (d.productRec ? (d.productRec.costPrice || 0) : 0);
+          totalCOGS += lineCost(d);
         });
       });
 
@@ -861,7 +905,10 @@ router.get('/statement', async (req, res) => {
       });
 
       const totalReturns = salesReturns.reduce((sum, r) => sum + (r.totalAmount || 0), 0);
-      const netProfit = totalSalesRevenue - totalCOGS - totalReturns;
+      // Returns against a bill already reduced that bill's total; only quick
+      // returns with no bill still need subtracting.
+      const unbilledReturns = salesReturns.filter(r => !(r as any).saleMainId).reduce((sum, r) => sum + (r.totalAmount || 0), 0);
+      const netProfit = totalSalesRevenue - totalCOGS - unbilledReturns;
 
       // Opening Balance
       const openingBalance = (customer.openingBalance || 0) + priorSalesTotal - priorReturnsTotal - priorRecoveriesTotal;
@@ -928,14 +975,12 @@ router.get('/statement', async (req, res) => {
           totalReturns,
           netProfit
         },
-        openingBalance,
-        closingBalance: currentBal,
-        ledger
+        ...(await ledgerStatement(customer.finHead?.id, customer.openingBalance || 0, start, end, 'DR'))
       });
 
     } else if (accountType === 'VENDOR') {
-      const vendor = await prisma.sellerRec.findUnique({
-        where: { id: entityId },
+      const vendor = await prisma.sellerRec.findFirst({
+        where: { id: entityId, ...getTenantFilter(req) },
         include: { finHead: { include: { cashFlowDtls: true } } }
       });
 
@@ -986,7 +1031,7 @@ router.get('/statement', async (req, res) => {
       vendorSalesItems.forEach(d => {
         const qty = d.qty || 0;
         stockSoldRevenue += ((d as any).netAmount || (qty * d.price));
-        stockSoldCost += qty * (d.productRec ? (d.productRec.costPrice || 0) : 0);
+        stockSoldCost += lineCost(d);
       });
 
       const totalPurchases = purchases.reduce((s, p) => s + (p.totalAmount || 0), 0);
@@ -1056,9 +1101,7 @@ router.get('/statement', async (req, res) => {
           totalReturns,
           netProfit
         },
-        openingBalance,
-        closingBalance: currentBal,
-        ledger
+        ...(await ledgerStatement(vendor.finHead?.id, vendor.openingBalance || 0, start, end, 'CR'))
       });
     }
 
@@ -1073,30 +1116,54 @@ router.get('/statement', async (req, res) => {
 router.get('/balance-sheet', requirePermission('balance-sheet'), async (req, res) => {
   try {
     const tenantFilter = getTenantFilter(req);
-    const asOfDate = req.query.asOfDate ? new Date(req.query.asOfDate as string) : new Date();
+    // "As of 2026-11-29" means the END of that day (otherwise the day's own
+    // cash entries were left out while receivables and stock included them).
+    const asOfRaw = req.query.asOfDate as string | undefined;
+    const asOfDate = asOfRaw ? new Date(asOfRaw) : new Date();
+    if (asOfRaw && /^\d{4}-\d{2}-\d{2}$/.test(asOfRaw)) asOfDate.setHours(23, 59, 59, 999);
+    if (isNaN(asOfDate.getTime())) return res.status(400).json({ error: 'Invalid "as of" date.' });
 
-    // 1. Cash & Bank Balances
-    const deposits = await prisma.cashDeposit.aggregate({
-      where: { date: { lte: asOfDate } },
-      _sum: { amount: true }
+    // 1. Cash & Bank Balances = ledger balance of every cash/bank account
+    //    (Cash in Till, bank accounts, and any account used to pay/receive).
+    const usedCashHeadIds = new Set<number>();
+    for (const r of await prisma.saleMain.findMany({ where: { ...getTenantFilter(req), cashFinHeadId: { not: null } }, select: { cashFinHeadId: true }, distinct: ['cashFinHeadId'] })) {
+      if (r.cashFinHeadId) usedCashHeadIds.add(r.cashFinHeadId);
+    }
+    for (const r of await prisma.purMain.findMany({ where: { ...getTenantFilter(req), cashFinHeadId: { not: null } }, select: { cashFinHeadId: true }, distinct: ['cashFinHeadId'] })) {
+      if (r.cashFinHeadId) usedCashHeadIds.add(r.cashFinHeadId);
+    }
+    const cashHeads = await prisma.finHead.findMany({
+      where: {
+        customerRecId: null,
+        sellerRecId: null,
+        OR: [
+          { name: 'Cash in Till' },
+          { name: { contains: 'Bank' } },
+          { id: { in: [...usedCashHeadIds] } }
+        ]
+      },
+      select: { id: true }
     });
-    const totalDeposits = deposits._sum.amount || 0;
-
-    const salesCash = await prisma.saleMain.aggregate({
-      where: { date: { lte: asOfDate } },
-      _sum: { totalAmount: true }
+    const storeCompanyId = getTenantCompanyId(req);
+    const cashDtls = await prisma.cashFlowDTL.findMany({
+      where: {
+        finHeadId: { in: cashHeads.map(h => h.id) },
+        cashFlowMain: {
+          date: { lte: asOfDate },
+          ...(storeCompanyId ? { OR: [{ companyId: storeCompanyId }, { companyId: null }] } : {})
+        }
+      }
     });
+    const cashAndBank = cashDtls.reduce((sum, d) => sum + (d.transactionType === 'DR' ? d.amount : -d.amount), 0);
 
+    // Operating expenses only (asset purchases are assets, not expenses).
     const expensesPaid = await prisma.expenceRecord.aggregate({
-      where: { date: { lte: asOfDate } },
+      where: { ...getTenantFilter(req), type: { not: 'ASSET' }, date: { lte: asOfDate } },
       _sum: { amount: true }
     });
-
-    const cashAndBank = Math.max(50000, totalDeposits + (salesCash._sum.totalAmount || 0) - (expensesPaid._sum.amount || 0));
 
     // 2. Accounts Receivable (AR) & Customer Overpayments (Liabilities)
-    const customers = await prisma.customerRec.findMany({
-      include: { finHead: { include: { cashFlowDtls: true } } }
+    const customers = await prisma.customerRec.findMany({ where: getTenantFilter(req), include: { finHead: { include: { cashFlowDtls: true } } }
     });
 
     let accountsReceivable = 0;
@@ -1146,20 +1213,18 @@ router.get('/balance-sheet', requirePermission('balance-sheet'), async (req, res
     });
 
     // 4. Fixed Assets (Showroom, Warehouse Fixtures & Equipment)
-    const assetRecTotal = await prisma.assetRec.aggregate({
-      _sum: { value: true }
+    const assetRecTotal = await prisma.assetRec.aggregate({ where: getTenantFilter(req), _sum: { value: true }
     });
     const expenceAssetsTotal = await prisma.expenceRecord.aggregate({
-      where: { type: 'ASSET', date: { lte: asOfDate } },
+      where: { ...getTenantFilter(req), type: 'ASSET', date: { lte: asOfDate } },
       _sum: { amount: true }
     });
     const fixedAssets = (assetRecTotal._sum.value || 0) + (expenceAssetsTotal._sum.amount || 0);
 
-    const assetRecs = await prisma.assetRec.findMany({
-      include: { employeeRec: true }
+    const assetRecs = await prisma.assetRec.findMany({ where: getTenantFilter(req), include: { employeeRec: true }
     });
     const expenceAssets = await prisma.expenceRecord.findMany({
-      where: { type: 'ASSET', date: { lte: asOfDate } },
+      where: { ...getTenantFilter(req), type: 'ASSET', date: { lte: asOfDate } },
       include: { employee: true, finHead: true }
     });
 
@@ -1186,8 +1251,7 @@ router.get('/balance-sheet', requirePermission('balance-sheet'), async (req, res
     const totalAssets = cashAndBank + accountsReceivable + inventoryValuation + fixedAssets;
 
     // 5. Accounts Payable (AP)
-    const vendors = await prisma.sellerRec.findMany({
-      include: { finHead: { include: { cashFlowDtls: true } } }
+    const vendors = await prisma.sellerRec.findMany({ where: getTenantFilter(req), include: { finHead: { include: { cashFlowDtls: true } } }
     });
 
     let accountsPayable = 0;
@@ -1223,7 +1287,7 @@ router.get('/balance-sheet', requirePermission('balance-sheet'), async (req, res
 
     // 7. Retained Earnings (Cumulative Net Profit)
     const sales = await prisma.saleMain.findMany({
-      where: { date: { lte: asOfDate } },
+      where: { ...getTenantFilter(req), date: { lte: asOfDate } },
       include: { details: { include: { productRec: true } } }
     });
 
@@ -1232,9 +1296,18 @@ router.get('/balance-sheet', requirePermission('balance-sheet'), async (req, res
     sales.forEach(s => {
       cumulativeRevenue += (s.totalAmount || 0);
       s.details.forEach(d => {
-        cumulativeCOGS += (d.qty || 0) * (d.productRec ? (d.productRec.costPrice || 0) : 0);
+        cumulativeCOGS += lineCost(d);
       });
     });
+
+    const unbilledReturns = await prisma.manualSaleRtnMain.findMany({
+      where: { ...getTenantFilter(req), saleMainId: null, date: { lte: asOfDate } },
+      include: { details: true }
+    });
+    for (const r of unbilledReturns) {
+      cumulativeRevenue -= r.totalAmount || 0;
+      for (const d of r.details) if (!d.isDamaged) cumulativeCOGS -= (d.qty || 0) * (d.costPrice || 0);
+    }
 
     const cumulativeExpenses = expensesPaid._sum.amount || 0;
     const retainedEarnings = cumulativeRevenue - cumulativeCOGS - cumulativeExpenses;
@@ -1287,8 +1360,7 @@ router.get('/balance-sheet', requirePermission('balance-sheet'), async (req, res
 // 11. Assets & Expenses Management Engine
 router.get('/assets-expenses', async (req, res) => {
   try {
-    const records = await prisma.expenceRecord.findMany({
-      include: {
+    const records = await prisma.expenceRecord.findMany({ where: getTenantFilter(req), include: {
         employee: true,
         finHead: true,
         expHead: true
@@ -1325,51 +1397,42 @@ router.get('/assets-expenses', async (req, res) => {
 
 router.post('/assets-expenses', async (req, res) => {
   try {
-    const { spentOn, amount, financialHeadId, employeeId, transactionDate, type } = req.body;
-
-    if (!spentOn || !amount || !financialHeadId) {
+    const { spentOn, amount, financialHeadId, employeeId, transactionDate, type, paidFromHeadId } = req.body;
+    const value = Number(amount);
+    if (!spentOn || !String(spentOn).trim() || !financialHeadId) {
       return res.status(400).json({ error: 'Spent On, Amount, and Financial Head are required fields' });
     }
+    if (!isFinite(value) || value <= 0) {
+      return res.status(400).json({ error: 'Amount must be greater than zero.' });
+    }
+    const head = await prisma.finHead.findUnique({ where: { id: Number(financialHeadId) } });
+    if (!head) return res.status(400).json({ error: 'The selected financial head was not found. Please re-select it.' });
+    const date = transactionDate ? new Date(transactionDate) : new Date();
+    const companyId = getTenantCompanyId(req);
 
     const result = await prisma.$transaction(async (tx) => {
-      // 1. Log the main ExpenceRecord
       const record = await tx.expenceRecord.create({
         data: {
-          date: transactionDate ? new Date(transactionDate) : new Date(),
-          amount: parseFloat(amount),
-          remarks: spentOn,
-          type: type || 'EXPENSE',
+          date,
+          amount: value,
+          remarks: String(spentOn).trim(),
+          type: type === 'ASSET' ? 'ASSET' : 'EXPENSE',
           employeeId: employeeId ? Number(employeeId) : null,
-          financialHeadId: Number(financialHeadId)
+          financialHeadId: head.id,
+          companyId: companyId ?? null
         }
       });
-
-      // 2. Double Entry Ledger Sync
-      const cashInTillHead = await tx.finHead.findFirst({ where: { name: 'Cash in Till' } });
-
-      if (cashInTillHead) {
-        await tx.cashFlowMAIN.create({
-          data: {
-            date: transactionDate ? new Date(transactionDate) : new Date(),
-            description: `${type === 'ASSET' ? 'Asset Purchased' : 'Expense Logged'}: ${spentOn}`,
-            details: {
-              create: [
-                {
-                  finHeadId: Number(financialHeadId),
-                  amount: parseFloat(amount),
-                  transactionType: 'DR' // Debit Assets/Expenses (increases them)
-                },
-                {
-                  finHeadId: cashInTillHead.id,
-                  amount: parseFloat(amount),
-                  transactionType: 'CR' // Credit Cash (decreases cash asset)
-                }
-              ]
-            }
-          }
-        });
-      }
-
+      await post(tx, {
+        companyId,
+        refType: 'EXPENSE',
+        refId: record.id,
+        date,
+        description: `${record.type === 'ASSET' ? 'Asset Purchased' : 'Expense Logged'}: ${record.remarks}`,
+        lines: [
+          { finHeadId: head.id, amount: value, type: 'DR' },
+          { finHeadId: await cashHead(tx, paidFromHeadId ? Number(paidFromHeadId) : null), amount: value, type: 'CR' }
+        ]
+      });
       return record;
     });
 
@@ -1377,6 +1440,31 @@ router.post('/assets-expenses', async (req, res) => {
   } catch (error: any) {
     console.error('Failed to log asset or expense', error);
     res.status(500).json({ error: 'Failed to log asset or expense' });
+  }
+});
+
+// DELETE an asset/expense entry made by mistake (its ledger entry is removed too)
+router.delete('/assets-expenses/:id', async (req, res) => {
+  try {
+    const record = await prisma.expenceRecord.findFirst({ where: { id: Number(req.params.id), ...getTenantFilter(req) } });
+    if (!record) return res.status(404).json({ error: 'Record not found.' });
+    if (await prisma.empSalary.findFirst({ where: { expenceRecordId: record.id } })) {
+      return res.status(400).json({ error: 'This is a salary payment. Delete it from the Payroll screen instead.' });
+    }
+    await prisma.$transaction(async (tx) => {
+      const removed = await unpost(tx, 'EXPENSE', record.id);
+      if (!removed) {
+        // Entries from older versions were not tagged: match the exact old text.
+        await unpostLegacyByDescription(tx, [
+          `${record.type === 'ASSET' ? 'Asset Purchased' : 'Expense Logged'}: ${record.remarks}`
+        ]);
+      }
+      await tx.expenceRecord.delete({ where: { id: record.id } });
+    });
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Failed to delete asset or expense', error);
+    res.status(500).json({ error: 'Failed to delete record' });
   }
 });
 

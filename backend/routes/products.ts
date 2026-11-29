@@ -18,6 +18,7 @@ router.get('/', async (req, res) => {
         formula: true,
         company: true,
         brand: true,
+        color: true,
         activeType: true
       }
     });
@@ -59,6 +60,7 @@ router.get('/search', async (req, res) => {
         formula: true,
         company: true,
         brand: true,
+        color: true,
         activeType: true
       }
     });
@@ -94,8 +96,11 @@ router.get('/next-code', async (req, res) => {
       .map(p => p.productCode ? Number(p.productCode) : NaN)
       .filter(code => !isNaN(code) && code > 0);
 
+    // Agreed requirement ("reusable sequential codes"): the lowest unused
+    // number starting from 1, so a deleted product's code is reused.
+    const used = new Set(numericCodes);
     let nextCode = 1;
-    while (numericCodes.includes(nextCode)) {
+    while (used.has(nextCode)) {
       nextCode++;
     }
     res.json({ nextCode: String(nextCode) });
@@ -119,6 +124,7 @@ router.get('/:id', async (req, res) => {
         formula: true,
         company: true,
         brand: true,
+        color: true,
         activeType: true
       }
     });
@@ -146,7 +152,7 @@ function parseProductData(body: any) {
   // Convert strings to numbers if they exist
   const numericFields = [
     'retailPrice', 'costPrice', 'wholeSalePrice', 'tradePrice', 'currentStock', 'minLevel', 'dangerLevel',
-    'pCatId', 'subCatId', 'pTypeId', 'weightUnitId', 'formulaId', 'brandId', 'activeTypeId',
+    'pCatId', 'subCatId', 'pTypeId', 'weightUnitId', 'formulaId', 'brandId', 'colorId', 'activeTypeId',
     'pcsPerCarton', 'cartonCostPrice', 'cartonRetailPrice', 'cartonWsPrice'
   ];
 
@@ -171,7 +177,7 @@ function parseProductData(body: any) {
   const allowedFields = [
     'productCode', 'barCode', 'productName',
     'retailPrice', 'costPrice', 'wholeSalePrice', 'tradePrice', 'currentStock', 'minLevel', 'dangerLevel',
-    'pCatId', 'subCatId', 'pTypeId', 'weightUnitId', 'formulaId', 'brandId', 'activeTypeId',
+    'pCatId', 'subCatId', 'pTypeId', 'weightUnitId', 'formulaId', 'brandId', 'colorId', 'activeTypeId',
     'pcsPerCarton', 'cartonCostPrice', 'cartonRetailPrice', 'cartonWsPrice'
   ];
 
@@ -201,6 +207,7 @@ async function validateProductData(data: any, tenantCompanyId: number | null, is
   const scoped = tenantCompanyId ? { OR: [{ companyId: tenantCompanyId }, { companyId: null }] } : {};
   const checks: Array<[string, string, () => Promise<unknown>]> = [
     ['brandId', 'Brand', () => prisma.brand.findFirst({ where: { id: data.brandId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } })],
+    ['colorId', 'Colour', () => prisma.color.findFirst({ where: { id: data.colorId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } })],
     ['pCatId', 'Category', () => prisma.pCat.findFirst({ where: { id: data.pCatId, ...scoped } })],
     ['subCatId', 'Sub-category', () => prisma.subCat.findFirst({ where: { id: data.subCatId, ...scoped } })],
     ['pTypeId', 'Product type', () => prisma.pType.findUnique({ where: { id: data.pTypeId } })],
@@ -230,7 +237,7 @@ function sendProductError(res: any, error: any, fallback: string, data?: any) {
     return res.status(409).json({ error: 'A product with the same code or barcode already exists.' });
   }
   if (error?.code === 'P2003') {
-    return res.status(400).json({ error: 'One of the selected options (brand, category, type, unit) no longer exists. Please re-select it.' });
+    return res.status(400).json({ error: 'One of the selected options (brand, colour, category, type, unit) no longer exists. Please re-select it.' });
   }
   console.error(`[products] ${fallback}:`, error);
   return res.status(500).json({ error: fallback });
@@ -379,6 +386,41 @@ router.put('/:id', async (req, res) => {
   }
 });
 
+/**
+ * Deletes products that have no history. A product that appears on any bill,
+ * return, booking or damage record cannot be deleted (that history must stay
+ * readable); the response names those products.
+ */
+async function deleteProducts(ids: number[], tenantFilter: any) {
+  const products = await prisma.productRec.findMany({
+    where: { id: { in: ids }, ...tenantFilter },
+    include: {
+      _count: {
+        select: {
+          saleInvDtls: true, purDtls: true, spotSaleDtls: true, manualSaleRtnDtls: true,
+          PurRtnDtl: true, damagedStocks: true, bookingItems: true
+        }
+      }
+    }
+  });
+  const deleted: number[] = [];
+  const blocked: string[] = [];
+  for (const p of products) {
+    const used = Object.values(p._count).reduce((a: number, b: any) => a + Number(b || 0), 0);
+    if (used > 0) {
+      blocked.push(p.productName);
+      continue;
+    }
+    await prisma.productRec.delete({ where: { id: p.id } });
+    deleted.push(p.id);
+  }
+  return { deleted, blocked, found: products.length };
+}
+
+const blockedMessage = (names: string[]) =>
+  `${names.length === 1 ? `"${names[0]}" is` : `${names.length} products are`} used on saved bills, so ${names.length === 1 ? 'it' : 'they'} cannot be deleted (the bills must stay correct). Set the stock to 0 instead.`
+  + (names.length > 1 ? ` (${names.slice(0, 10).join(', ')}${names.length > 10 ? ', ...' : ''})` : '');
+
 // DELETE (Bulk delete products)
 router.delete('/bulk', async (req, res) => {
   try {
@@ -386,14 +428,14 @@ router.delete('/bulk', async (req, res) => {
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ error: 'Expected a non-empty array of ids' });
     }
-
-    const tenantFilter = getTenantFilter(req);
-    const result = await prisma.productRec.deleteMany({
-      where: { id: { in: ids.map(id => parseInt(id)) }, ...tenantFilter }
+    const r = await deleteProducts(ids.map((id: any) => parseInt(id)), getTenantFilter(req));
+    res.json({
+      message: `${r.deleted.length} product(s) deleted.` + (r.blocked.length ? ' ' + blockedMessage(r.blocked) : ''),
+      count: r.deleted.length,
+      blocked: r.blocked
     });
-    
-    res.json({ message: 'Products deleted successfully', count: result.count });
   } catch (error: any) {
+    console.error('[products] bulk delete failed:', error);
     res.status(500).json({ error: 'Failed to delete products' });
   }
 });
@@ -401,18 +443,12 @@ router.delete('/bulk', async (req, res) => {
 // DELETE (Delete a product)
 router.delete('/:id', async (req, res) => {
   try {
-    const id = parseInt(req.params.id);
-    const tenantFilter = getTenantFilter(req);
-    const existing = await prisma.productRec.findFirst({ where: { id, ...tenantFilter } });
-    if (!existing) {
-      return res.status(404).json({ error: 'Product not found or unauthorized' });
-    }
-
-    await prisma.productRec.delete({
-      where: { id }
-    });
+    const r = await deleteProducts([parseInt(req.params.id)], getTenantFilter(req));
+    if (!r.found) return res.status(404).json({ error: 'Product not found or unauthorized' });
+    if (r.blocked.length) return res.status(400).json({ error: blockedMessage(r.blocked) });
     res.json({ message: 'Product deleted successfully' });
   } catch (error: any) {
+    console.error('[products] delete failed:', error);
     res.status(500).json({ error: 'Failed to delete product' });
   }
 });
@@ -433,6 +469,9 @@ router.post('/bulk-upload', async (req, res) => {
       // Spreadsheet rows may carry stale lookup ids; drop invalid ones rather than the row.
       if (parsedData.brandId && !(await prisma.brand.findFirst({ where: { id: parsedData.brandId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } }))) {
         delete parsedData.brandId;
+      }
+      if (parsedData.colorId && !(await prisma.color.findFirst({ where: { id: parsedData.colorId, ...(tenantCompanyId ? { companyId: tenantCompanyId } : {}) } }))) {
+        delete parsedData.colorId;
       }
 
       if (!parsedData.productCode || parsedData.productCode.trim() === '') {

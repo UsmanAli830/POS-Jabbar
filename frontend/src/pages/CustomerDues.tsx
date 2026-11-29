@@ -54,7 +54,7 @@ const CustomerDues: React.FC = () => {
 
   const fetchCustomers = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/customers');
+      const res = await fetch('/api/customers');
       if (res.ok) setCustomers(await res.json());
     } catch (e) {
       console.error(e);
@@ -63,11 +63,13 @@ const CustomerDues: React.FC = () => {
 
   const fetchFinHeads = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/finance/heads');
+      // Only cash/bank accounts; "Cash in Till" is the default.
+      const res = await fetch('/api/finance/cash-accounts');
       if (res.ok) {
         const data = await res.json();
         setFinHeads(data);
-        if (data.length > 0 && !finHeadId) setFinHeadId(data[0].id);
+        const def = data.find((h: any) => h.isDefault) || data[0];
+        if (def && !finHeadId) setFinHeadId(def.id);
       }
     } catch (e) {
       console.error(e);
@@ -76,7 +78,7 @@ const CustomerDues: React.FC = () => {
 
   const fetchCustomerHistory = async (id: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/dues/customer/${id}/history`);
+      const res = await fetch(`/api/dues/customer/${id}/history`);
       if (res.ok) {
         const data = await res.json();
         setLiveBalance(data.liveBalance);
@@ -96,7 +98,7 @@ const CustomerDues: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      const res = await fetch('http://localhost:3000/api/dues/customer/payment', {
+      const res = await fetch('/api/dues/customer/payment', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

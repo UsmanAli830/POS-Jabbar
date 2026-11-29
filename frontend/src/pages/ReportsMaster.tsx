@@ -49,29 +49,29 @@ const ReportsMaster: React.FC = () => {
 
     try {
       if (activeTab === 'SALES') {
-        const res = await fetch(`http://localhost:3000/api/reports/sales${qs}`);
+        const res = await fetch(`/api/reports/sales${qs}`);
         if (res.ok) setSalesReport(await res.json());
       } else if (activeTab === 'PURCHASES') {
-        const res = await fetch(`http://localhost:3000/api/reports/purchases${qs}`);
+        const res = await fetch(`/api/reports/purchases${qs}`);
         if (res.ok) setPurchaseReport(await res.json());
       } else if (activeTab === 'INVENTORY') {
-        const res = await fetch('http://localhost:3000/api/reports/inventory');
+        const res = await fetch('/api/reports/inventory');
         if (res.ok) setInventoryReport(await res.json());
       } else if (activeTab === 'FINANCIALS') {
-        const res = await fetch('http://localhost:3000/api/reports/financials');
+        const res = await fetch('/api/reports/financials');
         if (res.ok) setFinancialReport(await res.json());
       } else if (activeTab === 'CUSTOMERS_VENDORS') {
         const [cRes, vRes] = await Promise.all([
-          fetch('http://localhost:3000/api/reports/customers'),
-          fetch('http://localhost:3000/api/reports/vendors')
+          fetch('/api/reports/customers'),
+          fetch('/api/reports/vendors')
         ]);
         if (cRes.ok) setCustomerReport(await cRes.json());
         if (vRes.ok) setVendorReport(await vRes.json());
       } else if (activeTab === 'PAYROLL') {
-        const res = await fetch('http://localhost:3000/api/reports/payroll');
+        const res = await fetch('/api/reports/payroll');
         if (res.ok) setPayrollReport(await res.json());
       } else if (activeTab === 'RETURNS') {
-        const res = await fetch(`http://localhost:3000/api/reports/returns${qs}`);
+        const res = await fetch(`/api/reports/returns${qs}`);
         if (res.ok) setReturnsReport(await res.json());
       }
     } catch (e) {

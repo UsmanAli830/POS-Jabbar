@@ -42,7 +42,7 @@ type FormMode = 'DISABLED' | 'CREATE' | 'VIEW' | 'EDIT';
 
 const CustomerManagement: React.FC = () => {
   const { user, hasPermission } = useAuth();
-  const canEditCustomer = Boolean(user?.isAdmin || user?.role === 'ADMIN' || user?.username === 'admin' || hasPermission('customer:edit') || hasPermission('customers'));
+  const canEditCustomer = Boolean(user?.isAdmin || user?.role === 'ADMIN' || hasPermission('customer:edit') || hasPermission('customers'));
 
   const [customers, setCustomers] = useState<CustomerRec[]>([]);
   const [zones, setZones] = useState<DropdownOption[]>([]);
@@ -98,7 +98,7 @@ const CustomerManagement: React.FC = () => {
 
   const handleQuickAddSave = async (name: string) => {
     if (!quickAddModal) return;
-    const res = await fetch('http://localhost:3000/api/master-data-post', {
+    const res = await fetch('/api/master-data-post', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: quickAddModal.type, name })
@@ -122,7 +122,7 @@ const CustomerManagement: React.FC = () => {
 
   const fetchMasterData = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/master-data');
+      const res = await fetch('/api/master-data');
       if (res.ok) {
         const data = await res.json();
         setZones(data.zones || []);
@@ -138,7 +138,7 @@ const CustomerManagement: React.FC = () => {
 
   const fetchCustomers = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/customers');
+      const res = await fetch('/api/customers');
       if (res.ok) {
         const data = await res.json();
         setCustomers(data);
@@ -150,7 +150,7 @@ const CustomerManagement: React.FC = () => {
 
   const fetchCustomerLocations = async (cId: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/customers/${cId}/locations`);
+      const res = await fetch(`/api/customers/${cId}/locations`);
       if (res.ok) {
         const data = await res.json();
         setLocations(data);
@@ -232,7 +232,7 @@ const CustomerManagement: React.FC = () => {
 
     if (selectedCustomerId) {
       try {
-        const res = await fetch(`http://localhost:3000/api/customers/${selectedCustomerId}/locations`, {
+        const res = await fetch(`/api/customers/${selectedCustomerId}/locations`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -250,7 +250,7 @@ const CustomerManagement: React.FC = () => {
           setNewLocContact('');
           setNewLocPhone('');
         } else {
-          alert('Failed to add location.');
+          { const e = await res.json().catch(() => ({})); alert('Could not add location: ' + (e.error || `server error ${res.status}`)); }
         }
       } catch (err) {
         console.error(err);
@@ -289,7 +289,7 @@ const CustomerManagement: React.FC = () => {
 
     if (selectedCustomerId && locId) {
       try {
-        const res = await fetch(`http://localhost:3000/api/customers/${selectedCustomerId}/locations/${locId}`, {
+        const res = await fetch(`/api/customers/${selectedCustomerId}/locations/${locId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -304,7 +304,7 @@ const CustomerManagement: React.FC = () => {
           fetchCustomerLocations(selectedCustomerId);
           setEditingLocId(null);
         } else {
-          alert('Failed to update location.');
+          { const e = await res.json().catch(() => ({})); alert('Could not update location: ' + (e.error || `server error ${res.status}`)); }
         }
       } catch (err) {
         console.error(err);
@@ -316,14 +316,14 @@ const CustomerManagement: React.FC = () => {
     if (selectedCustomerId && locId) {
       if (!window.confirm('Are you sure you want to delete this location?')) return;
       try {
-        const res = await fetch(`http://localhost:3000/api/customers/${selectedCustomerId}/locations/${locId}`, {
+        const res = await fetch(`/api/customers/${selectedCustomerId}/locations/${locId}`, {
           method: 'DELETE'
         });
 
         if (res.ok) {
           fetchCustomerLocations(selectedCustomerId);
         } else {
-          alert('Failed to delete location.');
+          { const e = await res.json().catch(() => ({})); alert('Could not delete location: ' + (e.error || `server error ${res.status}`)); }
         }
       } catch (err) {
         console.error(err);
@@ -338,7 +338,7 @@ const CustomerManagement: React.FC = () => {
     if (mode === 'VIEW') return;
 
     try {
-      const url = mode === 'CREATE' ? 'http://localhost:3000/api/customers' : `http://localhost:3000/api/customers/${selectedCustomerId}`;
+      const url = mode === 'CREATE' ? '/api/customers' : `/api/customers/${selectedCustomerId}`;
       const method = mode === 'CREATE' ? 'POST' : 'PUT';
 
       const payload = {
@@ -370,7 +370,7 @@ const CustomerManagement: React.FC = () => {
         // If in CREATE mode and we have pending local locations, post them
         if (mode === 'CREATE' && locations.length > 0) {
           for (const loc of locations) {
-            await fetch(`http://localhost:3000/api/customers/${savedCust.id}/locations`, {
+            await fetch(`/api/customers/${savedCust.id}/locations`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(loc)
@@ -400,7 +400,7 @@ const CustomerManagement: React.FC = () => {
     if (!window.confirm(`Are you sure you want to delete ${selectedRows.length} customers?`)) return;
 
     try {
-      const res = await fetch('http://localhost:3000/api/customers/bulk', {
+      const res = await fetch('/api/customers/bulk', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: selectedRows.map(c => c.id) })
@@ -408,11 +408,11 @@ const CustomerManagement: React.FC = () => {
 
       if (res.ok) {
         const data = await res.json();
-        alert(`Bulk operation complete: ${data.deletedCount} deleted.`);
+        alert(data.message || `${data.deletedCount} deleted.`);
         fetchCustomers();
         setSelectedRows([]);
       } else {
-        alert('Failed to perform bulk operation.');
+        { const e = await res.json().catch(() => ({})); alert('Could not delete: ' + (e.error || `server error ${res.status}`)); }
       }
     } catch (err) {
       console.error(err);
@@ -421,8 +421,8 @@ const CustomerManagement: React.FC = () => {
 
   const columnDefs: any[] = [
     { headerName: 'ID', field: 'id', width: 80, checkboxSelection: true, headerCheckboxSelection: true },
-    { headerName: 'Customer Name', field: 'custName', flex: 1 },
-    { headerName: 'Business Name', field: 'businessName', flex: 1 },
+    { headerName: 'Customer Name', field: 'custName', flex: 1, minWidth: 180 },
+    { headerName: 'Business Name', field: 'businessName', flex: 1, minWidth: 150 },
     { headerName: 'Phone', field: 'phone', width: 130 },
     { headerName: 'Zone', field: 'zone.name', width: 130 },
     { headerName: 'Status', field: 'isActive', width: 100, cellRenderer: (params: any) => params.value ? 'Active' : 'Inactive' },

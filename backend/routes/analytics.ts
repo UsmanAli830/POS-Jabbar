@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { getTenantFilter } from '../middleware/auth';
+import { lineCost } from '../utils/cost';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -264,7 +265,9 @@ router.get('/sales-deep', async (req, res) => {
               select: {
                 id: true,
                 productName: true,
-                costPrice: true
+                costPrice: true,
+                cartonCostPrice: true,
+                pcsPerCarton: true
               }
             }
           }
@@ -275,20 +278,21 @@ router.get('/sales-deep', async (req, res) => {
     // --- AGGREGATIONS ---
 
     // A. Top Products
-    const productSalesMap = new Map<number, { qtySold: number; salesValue: number }>();
+    const productSalesMap = new Map<number, { qtySold: number; salesValue: number; cost: number }>();
     for (const sale of sales) {
       for (const item of sale.details) {
         if (!item.productRecId) continue;
-        const existing = productSalesMap.get(item.productRecId) || { qtySold: 0, salesValue: 0 };
+        const existing = productSalesMap.get(item.productRecId) || { qtySold: 0, salesValue: 0, cost: 0 };
         existing.qtySold += item.qty || 0;
         existing.salesValue += getLineNet(item);
+        existing.cost += lineCost({ ...(item as any), productRec: products.find(p => p.id === item.productRecId) as any });
         productSalesMap.set(item.productRecId, existing);
       }
     }
 
     const topProducts = products.map(prod => {
-      const ps = productSalesMap.get(prod.id) || { qtySold: 0, salesValue: 0 };
-      const netProfit = ps.salesValue - (prod.costPrice * ps.qtySold);
+      const ps = productSalesMap.get(prod.id) || { qtySold: 0, salesValue: 0, cost: 0 };
+      const netProfit = ps.salesValue - ps.cost;
       return {
         productId: prod.id,
         productName: prod.productName,
@@ -329,7 +333,7 @@ router.get('/sales-deep', async (req, res) => {
       for (const item of sale.details) {
         const qty = item.qty || 0;
         const netAmount = getLineNet(item);
-        const cost = item.productRec?.costPrice || 0;
+        const cost = qty > 0 ? lineCost(item as any) / qty : 0;
         stats.totalProfit += (netAmount - (cost * qty));
 
         if (item.productRecId) {
@@ -377,7 +381,7 @@ router.get('/sales-deep', async (req, res) => {
       for (const item of sale.details) {
         const qty = item.qty || 0;
         const netAmount = getLineNet(item);
-        const cost = item.productRec?.costPrice || 0;
+        const cost = qty > 0 ? lineCost(item as any) / qty : 0;
         const lossAmount = (cost * qty) - netAmount;
 
         if (qty > 0 && lossAmount > 0.01) {
@@ -448,7 +452,7 @@ router.get('/sales-deep', async (req, res) => {
       for (const item of sale.details) {
         const qty = item.qty || 0;
         const netAmount = getLineNet(item);
-        const cost = item.productRec?.costPrice || 0;
+        const cost = qty > 0 ? lineCost(item as any) / qty : 0;
         saleVal += netAmount;
         profitVal += (netAmount - (cost * qty));
       }

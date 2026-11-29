@@ -43,7 +43,7 @@ const GeneralLedger: React.FC = () => {
 
   const fetchCustomers = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/customers');
+      const res = await fetch('/api/customers');
       if (res.ok) setCustomers(await res.json());
     } catch (e) {
       console.error(e);
@@ -52,7 +52,7 @@ const GeneralLedger: React.FC = () => {
 
   const fetchVendors = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/vendors');
+      const res = await fetch('/api/vendors');
       if (res.ok) setVendors(await res.json());
     } catch (e) {
       console.error(e);
@@ -63,7 +63,7 @@ const GeneralLedger: React.FC = () => {
     try {
       if (filterType === 'CUSTOMER' && filterId) {
         // Fetch Phase 24 Date-Filtered Customer Ledger Engine API
-        let url = `http://localhost:3000/api/ledger/customer/${filterId}?`;
+        let url = `/api/ledger/customer/${filterId}?`;
         if (startDate) url += `startDate=${startDate}&`;
         if (endDate) url += `endDate=${endDate}&`;
 
@@ -89,7 +89,7 @@ const GeneralLedger: React.FC = () => {
       }
 
       // Standard Ledger fetch for ALL / VENDOR
-      let url = 'http://localhost:3000/api/finance/ledger?';
+      let url = '/api/finance/ledger?';
       if (filterType === 'VENDOR' && filterId) url += `vendorId=${filterId}&`;
       if (startDate) url += `startDate=${startDate}&`;
       if (endDate) url += `endDate=${endDate}&`;

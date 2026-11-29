@@ -14,7 +14,7 @@ const EmployeePortal: React.FC = () => {
 
   const fetchEmployees = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/hr/employees');
+      const res = await fetch('/api/hr/employees');
       if (res.ok) {
         const data = await res.json();
         setEmployees(data);
@@ -45,7 +45,7 @@ const EmployeePortal: React.FC = () => {
 
   const fetchSales = async (empId: number) => {
     try {
-      const res = await fetch('http://localhost:3000/api/sales');
+      const res = await fetch('/api/sales');
       if (res.ok) {
         const allSales = await res.json();
         const mySales = allSales.filter((s: any) => s.salesmanId === empId || s.bookerId === empId);

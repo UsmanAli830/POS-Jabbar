@@ -10,7 +10,7 @@ const PendingPayments: React.FC = () => {
 
   const fetchPending = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/payments/pending');
+      const res = await fetch('/api/payments/pending');
       if (res.ok) {
         setSales(await res.json());
       }
@@ -29,7 +29,7 @@ const PendingPayments: React.FC = () => {
     if (!selectedSale || !paymentAmount) return;
 
     try {
-      const res = await fetch('http://localhost:3000/api/payments/receive', {
+      const res = await fetch('/api/payments/receive', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

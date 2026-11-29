@@ -39,6 +39,9 @@ router.post('/login', async (req, res) => {
     if (!isMatch) {
       return res.status(401).json({ error: 'Invalid username or password' });
     }
+    if (employee.isActive === false) {
+      return res.status(403).json({ error: 'This login has been deactivated. Please contact the store admin.' });
+    }
 
     // Role is derived strictly from the stored role column; usernames never
     // confer privilege. A Super Admin is global, so we also treat its company
@@ -129,6 +132,9 @@ router.get('/me', authenticate, async (req: AuthenticatedRequest, res) => {
 
     if (!employee) {
       return res.status(404).json({ error: 'Employee not found' });
+    }
+    if (employee.isActive === false) {
+      return res.status(401).json({ error: 'This login has been deactivated.' });
     }
 
     let role: 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE' = 'EMPLOYEE';

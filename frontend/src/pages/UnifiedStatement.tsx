@@ -61,8 +61,8 @@ const UnifiedStatement: React.FC = () => {
   const fetchEntityLists = async () => {
     try {
       const [cRes, vRes] = await Promise.all([
-        fetch('http://localhost:3000/api/reports/customers'),
-        fetch('http://localhost:3000/api/reports/vendors')
+        fetch('/api/reports/customers'),
+        fetch('/api/reports/vendors')
       ]);
       if (cRes.ok) {
         const cData = await cRes.json();
@@ -100,7 +100,7 @@ const UnifiedStatement: React.FC = () => {
         endDate
       });
 
-      const res = await fetch(`http://localhost:3000/api/reports/statement?${params.toString()}`);
+      const res = await fetch(`/api/reports/statement?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setStatementData(data);

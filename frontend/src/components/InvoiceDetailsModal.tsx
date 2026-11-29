@@ -62,7 +62,7 @@ const InvoiceDetailsModal: React.FC<InvoiceDetailsModalProps> = ({
     setLoading(true);
     setReturnStatusMsg(null);
     try {
-      const res = await fetch(`http://localhost:3000/api/sales/lookup/${encodeURIComponent(id)}`);
+      const res = await fetch(`/api/sales/lookup/${encodeURIComponent(id)}`);
       if (res.ok) {
         const data = await res.json();
         setInvoiceData(data);
@@ -213,7 +213,7 @@ const InvoiceDetailsModal: React.FC<InvoiceDetailsModalProps> = ({
         items: returnItemsPayload
       };
 
-      const res = await fetch('http://localhost:3000/api/returns/sales', {
+      const res = await fetch('/api/returns/sales', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)

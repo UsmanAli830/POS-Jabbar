@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import prisma from '../db';
 import bcrypt from 'bcryptjs';
-import { getTenantFilter, getTenantCompanyId, AuthenticatedRequest } from '../middleware/auth';
+import { getTenantFilter, getTenantCompanyId, AuthenticatedRequest, requireAdmin } from '../middleware/auth';
+import { paySalary, giveAdvance, deleteSalary, deleteAdvance } from '../services/payroll';
+import { SaleError } from '../services/sales';
 
 const router = Router();
 
@@ -11,6 +13,14 @@ const router = Router();
 const RESERVED_USERNAMES = new Set(['admin', 'superadmin']);
 function isReservedUsername(username?: string | null): boolean {
   return !!username && RESERVED_USERNAMES.has(username.trim().toLowerCase());
+}
+
+/** A job post the caller's store may use (its own or a shared one). */
+async function postVisible(req: any, postId: number) {
+  const companyId = getTenantCompanyId(req);
+  return prisma.postRec.findFirst({
+    where: { id: postId, ...(companyId ? { OR: [{ companyId }, { companyId: null }] } : {}) }
+  });
 }
 
 // GET all posts
@@ -64,6 +74,7 @@ router.put('/posts/:id', async (req, res) => {
     if (!title || typeof title !== 'string' || !title.trim()) {
       return res.status(400).json({ error: 'Category title is required.' });
     }
+    if (!(await postVisible(req, Number(id)))) return res.status(404).json({ error: 'Category not found.' });
     const post = await prisma.postRec.update({
       where: { id: Number(id) },
       data: { title: title.trim() }
@@ -79,6 +90,7 @@ router.delete('/posts/:id', async (req, res) => {
   try {
     const { id } = req.params;
 
+    if (!(await postVisible(req, Number(id)))) return res.status(404).json({ error: 'Category not found.' });
     // Check if any employee is linked to this post
     const count = await prisma.employeeRec.count({
       where: { postRecId: Number(id) }
@@ -148,10 +160,21 @@ router.post('/employees', async (req, res) => {
       baseSalary, flatBonus, commissionRate, username, password, companyId, permissions 
     } = req.body;
 
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: 'Employee name is required.' });
+    }
     if (!postRecId) {
       return res.status(400).json({ error: 'Employee Category/Post is mandatory.' });
     }
-    
+    if (!(await postVisible(req, Number(postRecId)))) {
+      return res.status(400).json({ error: 'The selected category/post was not found. Please re-select it.' });
+    }
+    for (const [v, label] of [[baseSalary, 'Base salary'], [flatBonus, 'Bonus'], [commissionRate, 'Commission rate']] as const) {
+      if (v !== undefined && v !== null && v !== '' && (!isFinite(Number(v)) || Number(v) < 0)) {
+        return res.status(400).json({ error: `${label} must be a number of 0 or more.` });
+      }
+    }
+
     // Check if username is already taken
     if (username && username.trim() !== '') {
       if (isReservedUsername(username)) {
@@ -177,7 +200,7 @@ router.post('/employees', async (req, res) => {
     const result = await prisma.$transaction(async (tx) => {
       const employee = await tx.employeeRec.create({
         data: {
-          name,
+          name: String(name).trim(),
           phone: phone || null,
           email: email || null,
           empCNIC: empCNIC || null,
@@ -238,8 +261,14 @@ router.put('/employees/:id', async (req, res) => {
       baseSalary, flatBonus, commissionRate, username, password, companyId, permissions 
     } = req.body;
 
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: 'Employee name is required.' });
+    }
     if (!postRecId) {
       return res.status(400).json({ error: 'Employee Category/Post is mandatory.' });
+    }
+    if (!(await postVisible(req, Number(postRecId)))) {
+      return res.status(400).json({ error: 'The selected category/post was not found. Please re-select it.' });
     }
 
     const empId = Number(id);
@@ -267,7 +296,8 @@ router.put('/employees/:id', async (req, res) => {
     }
 
     const dataUpdate: any = {
-      name,
+      name: String(name).trim(),
+      ...(req.body.isActive !== undefined ? { isActive: Boolean(req.body.isActive) } : {}),
       phone: phone || null,
       email: email || null,
       empCNIC: empCNIC || null,
@@ -338,344 +368,114 @@ router.put('/employees/:id', async (req, res) => {
 });
 
 
-// DELETE bulk delete
-router.delete('/employees/bulk', async (req, res) => {
+// DELETE bulk delete. Never deletes the store's own admin login or the
+// person deleting. Staff with history (sales, salaries, advances,
+// attendance) are DEACTIVATED instead so that history is kept.
+router.delete('/employees/bulk', async (req: AuthenticatedRequest, res) => {
   try {
     const { ids } = req.body;
     if (!ids || !Array.isArray(ids)) {
       return res.status(400).json({ error: 'Invalid employee IDs provided.' });
     }
 
-    // Tenant guard: a store can only delete its own staff; never Super Admins.
-    const tenantFilter = getTenantFilter(req);
-    const result = await prisma.employeeRec.deleteMany({
-      where: {
-        id: { in: ids.map((id: any) => Number(id)) },
-        role: { not: 'SUPER_ADMIN' },
-        ...tenantFilter
-      }
+    const staff = await prisma.employeeRec.findMany({
+      where: { id: { in: ids.map((id: any) => Number(id)) }, role: { not: 'SUPER_ADMIN' }, ...getTenantFilter(req) },
+      include: { _count: { select: { salaries: true, advanceSalaries: true, attendance: true, sales: true, spotSales: true, historyLogs: true } } }
     });
 
-    res.json({ message: 'Bulk operation completed', deletedCount: result.count });
+    let deletedCount = 0;
+    let deactivatedCount = 0;
+    const skipped: string[] = [];
+    for (const e of staff) {
+      if (e.role === 'ADMIN' || e.id === req.user?.id) {
+        skipped.push(e.name);
+        continue;
+      }
+      const history = Object.values(e._count).reduce((a: number, b: any) => a + Number(b || 0), 0);
+      if (history > 0) {
+        await prisma.employeeRec.update({ where: { id: e.id }, data: { isActive: false } });
+        deactivatedCount++;
+      } else {
+        await prisma.$transaction([
+          prisma.userPermission.deleteMany({ where: { employeeRecId: e.id } }),
+          prisma.employeeRec.delete({ where: { id: e.id } }),
+        ]);
+        deletedCount++;
+      }
+    }
+
+    const parts = [`${deletedCount} deleted`];
+    if (deactivatedCount) parts.push(`${deactivatedCount} deactivated (they have sales or salary history, which is kept; they can no longer log in)`);
+    if (skipped.length) parts.push(`not removed: ${skipped.join(', ')} (the store admin and your own login cannot be removed)`);
+    res.json({ message: `Done: ${parts.join('; ')}.`, deletedCount, deactivatedCount, skipped });
   } catch (error: any) {
+    console.error('[hr] bulk delete failed:', error);
     res.status(500).json({ error: 'Failed to perform bulk delete' });
   }
 });
 
 // POST process salary
+function payrollError(res: any, error: any, fallback: string) {
+  if (error instanceof SaleError || (error?.status && error.status < 500)) {
+    return res.status(error.status || 400).json({ error: error.message });
+  }
+  console.error(`[hr] ${fallback}:`, error);
+  return res.status(500).json({ error: fallback });
+}
+
+// POST pay salary (clears pending advances when the deduction covers them)
 router.post('/employees/:id/salary', async (req, res) => {
   try {
-    const { id } = req.params;
-    const { salaryAmount, deduction, extraIncentive, overtimeHours, overtimeRate, month, year } = req.body;
-
-    const parsedSalary = Number(salaryAmount || 0);
-    const parsedDed = Number(deduction || 0);
-    const parsedInc = Number(extraIncentive || 0);
-    const parsedOTHours = Number(overtimeHours || 0);
-    const parsedOTRate = Number(overtimeRate || 0);
-    const overtimePay = parsedOTHours * parsedOTRate;
-    const netAmount = parsedSalary + parsedInc + overtimePay - parsedDed;
-
-    const result = await prisma.$transaction(async (tx) => {
-      const transaction = await tx.empSalary.create({
-        data: {
-          employeeRecId: Number(id),
-          salaryAmount: parsedSalary,
-          deduction: parsedDed,
-          extraIncentive: parsedInc,
-          overtimeHours: parsedOTHours,
-          overtimeRate: parsedOTRate,
-          netAmount,
-          month: month ? Number(month) : null,
-          year: year ? Number(year) : null,
-          date: new Date()
-        }
-      });
-
-      // Automatically update all PENDING_ADJUSTMENT advances of this employee to ADJUSTED
-      await tx.empAdvanceSalary.updateMany({
-        where: {
-          employeeRecId: Number(id),
-          status: 'PENDING_ADJUSTMENT'
-        },
-        data: {
-          status: 'ADJUSTED',
-          adjustedAt: new Date()
-        }
-      });
-
-      const cashInTillHead = await tx.finHead.findFirst({ where: { name: 'Cash in Till' } });
-      let salaryExpenseHead = await tx.finHead.findFirst({ where: { name: 'Salary Expense' } });
-      
-      if (!salaryExpenseHead) {
-        salaryExpenseHead = await tx.finHead.create({
-          data: { name: 'Salary Expense' }
-        });
-      }
-
-      let expHead = await tx.expHead.findFirst({ where: { name: 'Salaries' } });
-      if (!expHead) {
-        expHead = await tx.expHead.create({ data: { name: 'Salaries' } });
-      }
-
-      await tx.expenceRecord.create({
-        data: {
-          amount: netAmount,
-          expHeadId: expHead.id,
-          remarks: `Salary processed for employee ID: ${id} (${month}/${year})`
-        }
-      });
-
-      if (cashInTillHead && salaryExpenseHead) {
-        await tx.cashFlowMAIN.create({
-          data: {
-            description: `Salary Payment - Employee ID: ${id} (${month}/${year})`,
-            details: {
-              create: [
-                {
-                  finHeadId: salaryExpenseHead.id,
-                  amount: netAmount,
-                  transactionType: 'DR' // Debit Expense
-                },
-                {
-                  finHeadId: cashInTillHead.id,
-                  amount: netAmount,
-                  transactionType: 'CR' // Credit Cash
-                }
-              ]
-            }
-          }
-        });
-      }
-
-      return transaction;
-    });
-
-    res.status(201).json(result);
+    res.status(201).json(await paySalary({ companyId: getTenantCompanyId(req) }, Number(req.params.id), req.body));
   } catch (error: any) {
-    res.status(500).json({ error: 'Failed to process salary' });
+    payrollError(res, error, 'Failed to process salary');
   }
 });
 
-// POST process salary (Alternative global route)
+// POST pay salary (alternative route used by some screens)
 router.post('/pay-salary', async (req, res) => {
   try {
-    const { employeeId, month, year, baseSalary, deduction, extraIncentive, overtimeHours, overtimeRate, netAmount } = req.body;
-    if (!employeeId) {
-      return res.status(400).json({ error: 'employeeId is required.' });
-    }
-    const parsedSalary = Number(baseSalary || 0);
-    const parsedDed = Number(deduction || 0);
-    const parsedInc = Number(extraIncentive || 0);
-    const parsedOTHours = Number(overtimeHours || 0);
-    const parsedOTRate = Number(overtimeRate || 0);
-    const overtimePay = parsedOTHours * parsedOTRate;
-    const parsedNet = netAmount != null ? Number(netAmount) : parsedSalary + parsedInc + overtimePay - parsedDed;
-
-    const result = await prisma.$transaction(async (tx) => {
-      const transaction = await tx.empSalary.create({
-        data: {
-          employeeRecId: Number(employeeId),
-          salaryAmount: parsedSalary,
-          deduction: parsedDed,
-          extraIncentive: parsedInc,
-          overtimeHours: parsedOTHours,
-          overtimeRate: parsedOTRate,
-          netAmount: parsedNet,
-          month: month ? Number(month) : null,
-          year: year ? Number(year) : null,
-          date: new Date()
-        }
-      });
-
-      await tx.empAdvanceSalary.updateMany({
-        where: {
-          employeeRecId: Number(employeeId),
-          status: 'PENDING_ADJUSTMENT'
-        },
-        data: {
-          status: 'ADJUSTED',
-          adjustedAt: new Date()
-        }
-      });
-
-      const cashInTillHead = await tx.finHead.findFirst({ where: { name: 'Cash in Till' } });
-      let salaryExpenseHead = await tx.finHead.findFirst({ where: { name: 'Salary Expense' } });
-      
-      if (!salaryExpenseHead) {
-        salaryExpenseHead = await tx.finHead.create({
-          data: { name: 'Salary Expense' }
-        });
-      }
-
-      let expHead = await tx.expHead.findFirst({ where: { name: 'Salaries' } });
-      if (!expHead) {
-        expHead = await tx.expHead.create({ data: { name: 'Salaries' } });
-      }
-
-      await tx.expenceRecord.create({
-        data: {
-          amount: parsedNet,
-          expHeadId: expHead.id,
-          remarks: `Salary processed for employee ID: ${employeeId} (${month}/${year})`
-        }
-      });
-
-      if (cashInTillHead && salaryExpenseHead) {
-        await tx.cashFlowMAIN.create({
-          data: {
-            description: `Salary Payment - Employee ID: ${employeeId} (${month}/${year})`,
-            details: {
-              create: [
-                {
-                  finHeadId: salaryExpenseHead.id,
-                  amount: parsedNet,
-                  transactionType: 'DR'
-                },
-                {
-                  finHeadId: cashInTillHead.id,
-                  amount: parsedNet,
-                  transactionType: 'CR'
-                }
-              ]
-            }
-          }
-        });
-      }
-
-      return transaction;
-    });
-
-    res.status(201).json(result);
+    if (!req.body.employeeId) return res.status(400).json({ error: 'employeeId is required.' });
+    res.status(201).json(await paySalary({ companyId: getTenantCompanyId(req) }, Number(req.body.employeeId), req.body));
   } catch (error: any) {
-    res.status(500).json({ error: 'Failed to process salary payout' });
+    payrollError(res, error, 'Failed to process salary payout');
   }
 });
 
-// POST process advance salary
-
+// POST give advance salary
 router.post('/employees/:id/advance', async (req, res) => {
   try {
-    const { id } = req.params;
-    const { amount, remarks, date } = req.body;
-
-    if (!amount || Number(amount) <= 0) {
-      return res.status(400).json({ error: 'Valid advance amount is required.' });
-    }
-
-    const result = await prisma.$transaction(async (tx) => {
-      const transaction = await tx.empAdvanceSalary.create({
-        data: {
-          employeeRecId: Number(id),
-          amount: Number(amount),
-          remarks: remarks || null,
-          date: date ? new Date(date) : new Date(),
-          status: 'PENDING_ADJUSTMENT'
-        }
-      });
-
-      const cashInTillHead = await tx.finHead.findFirst({ where: { name: 'Cash in Till' } });
-      let empReceivableHead = await tx.finHead.findFirst({ where: { name: 'Employee Receivable' } });
-      if (!empReceivableHead) {
-        const assetGroup = await tx.finHeadMainGroup.findFirst({ where: { name: 'Asset' } });
-        empReceivableHead = await tx.finHead.create({
-          data: {
-            name: 'Employee Receivable',
-            finHeadMainGroupId: assetGroup ? assetGroup.id : undefined
-          }
-        });
-      }
-
-      if (cashInTillHead && empReceivableHead) {
-        await tx.cashFlowMAIN.create({
-          data: {
-            description: `Employee Advance Salary - ID: ${id}`,
-            details: {
-              create: [
-                {
-                  finHeadId: empReceivableHead.id,
-                  amount: Number(amount),
-                  transactionType: 'DR'
-                },
-                {
-                  finHeadId: cashInTillHead.id,
-                  amount: Number(amount),
-                  transactionType: 'CR'
-                }
-              ]
-            }
-          }
-        });
-      }
-
-      return transaction;
-    });
-
-    res.status(201).json(result);
+    res.status(201).json(await giveAdvance({ companyId: getTenantCompanyId(req) }, Number(req.params.id), req.body));
   } catch (error: any) {
-    res.status(500).json({ error: 'Failed to process advance' });
+    payrollError(res, error, 'Failed to process advance');
   }
 });
 
-// POST process advance salary (Alternative global route)
+// POST give advance salary (alternative route)
 router.post('/advance', async (req, res) => {
   try {
-    const { employeeId, amount, remarks, date } = req.body;
-    if (!employeeId || !amount || Number(amount) <= 0) {
-      return res.status(400).json({ error: 'Valid employeeId and amount are required.' });
-    }
-
-    const result = await prisma.$transaction(async (tx) => {
-      const transaction = await tx.empAdvanceSalary.create({
-        data: {
-          employeeRecId: Number(employeeId),
-          amount: Number(amount),
-          remarks: remarks || null,
-          date: date ? new Date(date) : new Date(),
-          status: 'PENDING_ADJUSTMENT'
-        }
-      });
-
-      const cashInTillHead = await tx.finHead.findFirst({ where: { name: 'Cash in Till' } });
-      let empReceivableHead = await tx.finHead.findFirst({ where: { name: 'Employee Receivable' } });
-      if (!empReceivableHead) {
-        const assetGroup = await tx.finHeadMainGroup.findFirst({ where: { name: 'Asset' } });
-        empReceivableHead = await tx.finHead.create({
-          data: {
-            name: 'Employee Receivable',
-            finHeadMainGroupId: assetGroup ? assetGroup.id : undefined
-          }
-        });
-      }
-
-      if (cashInTillHead && empReceivableHead) {
-        await tx.cashFlowMAIN.create({
-          data: {
-            description: `Employee Advance Salary - ID: ${employeeId}`,
-            details: {
-              create: [
-                {
-                  finHeadId: empReceivableHead.id,
-                  amount: Number(amount),
-                  transactionType: 'DR'
-                },
-                {
-                  finHeadId: cashInTillHead.id,
-                  amount: Number(amount),
-                  transactionType: 'CR'
-                }
-              ]
-            }
-          }
-        });
-      }
-
-      return transaction;
-    });
-
-    res.status(201).json(result);
+    if (!req.body.employeeId) return res.status(400).json({ error: 'Valid employeeId and amount are required.' });
+    res.status(201).json(await giveAdvance({ companyId: getTenantCompanyId(req) }, Number(req.body.employeeId), req.body));
   } catch (error: any) {
-    res.status(500).json({ error: 'Failed to process advance' });
+    payrollError(res, error, 'Failed to process advance');
+  }
+});
+
+// DELETE a salary payment entered by mistake
+router.delete('/salary/:id', requireAdmin, async (req, res) => {
+  try {
+    res.json(await deleteSalary({ companyId: getTenantCompanyId(req) }, Number(req.params.id)));
+  } catch (error: any) {
+    payrollError(res, error, 'Failed to delete salary record');
+  }
+});
+
+// DELETE an advance entered by mistake (only while pending)
+router.delete('/advance/:id', requireAdmin, async (req, res) => {
+  try {
+    res.json(await deleteAdvance({ companyId: getTenantCompanyId(req) }, Number(req.params.id)));
+  } catch (error: any) {
+    payrollError(res, error, 'Failed to delete advance');
   }
 });
 

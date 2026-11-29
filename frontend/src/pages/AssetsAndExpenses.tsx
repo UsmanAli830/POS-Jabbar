@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { 
   CircleDollarSign, Calendar, Download, Printer, RefreshCw, 
   TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, FolderPlus, 
-  ClipboardList, Search, User, Landmark, Tag
+  ClipboardList, Search, User, Landmark, Tag, Trash2
 } from 'lucide-react';
 import { useReactToPrint } from 'react-to-print';
 import { exportToCSV, exportToPDF } from '../utils/exportUtils';
@@ -57,8 +57,8 @@ const AssetsAndExpenses: React.FC = () => {
   const fetchOptions = async () => {
     try {
       const [headsRes, empRes] = await Promise.all([
-        fetch('http://localhost:3000/api/finance/heads'),
-        fetch('http://localhost:3000/api/employees')
+        fetch('/api/finance/heads'),
+        fetch('/api/employees')
       ]);
       if (headsRes.ok) setFinancialHeads(await headsRes.json());
       if (empRes.ok) setEmployees(await empRes.json());
@@ -67,10 +67,25 @@ const AssetsAndExpenses: React.FC = () => {
     }
   };
 
+  const handleDeleteRecord = async (r: any) => {
+    if (!window.confirm(`Delete "${r.spentOn}" (${formatPKR(r.amount)})? The cash entry will be reversed.`)) return;
+    try {
+      const res = await fetch(`/api/reports/assets-expenses/${r.id}`, { method: 'DELETE' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert('Could not delete: ' + (body.error || `server error ${res.status}`));
+        return;
+      }
+      fetchRecords();
+    } catch {
+      alert('Could not delete: the server could not be reached.');
+    }
+  };
+
   const fetchRecords = async () => {
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:3000/api/reports/assets-expenses');
+      const res = await fetch('/api/reports/assets-expenses');
       if (res.ok) {
         const data = await res.json();
         setSummary(data.summary);
@@ -91,7 +106,7 @@ const AssetsAndExpenses: React.FC = () => {
     }
 
     try {
-      const res = await fetch('http://localhost:3000/api/reports/assets-expenses', {
+      const res = await fetch('/api/reports/assets-expenses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -492,6 +507,7 @@ const AssetsAndExpenses: React.FC = () => {
                   <th className="min-w-[160px]" style={{ padding: '8px 12px', textAlign: 'left' }}>Financial Head</th>
                   <th className="min-w-[140px]" style={{ padding: '8px 12px', textAlign: 'left' }}>Logged By</th>
                   <th className="min-w-[140px]" style={{ padding: '8px 12px', textAlign: 'right' }}>Amount (PKR)</th>
+                  <th className="no-print" style={{ padding: '8px 12px', width: '70px' }} />
                 </tr>
               </thead>
               <tbody>
@@ -511,12 +527,21 @@ const AssetsAndExpenses: React.FC = () => {
                     <td style={{ padding: '8px 12px', color: '#475569' }}>{r.financialHeadName}</td>
                     <td style={{ padding: '8px 12px', color: '#475569' }}>{r.loggedByName}</td>
                     <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 800, color: '#0f172a' }}>{formatPKR(r.amount)}</td>
+                    <td className="no-print" style={{ padding: '4px 8px', textAlign: 'center' }}>
+                      <button
+                        onClick={() => handleDeleteRecord(r)}
+                        title="Delete this entry (the cash entry is reversed)"
+                        style={{ background: '#fff', color: '#b91c1c', border: '1px solid #fca5a5', borderRadius: '4px', padding: '3px 6px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </td>
                   </tr>
                 ))}
 
                 {filteredRecords.length === 0 && (
                   <tr>
-                    <td colSpan={6} style={{ textAlign: 'center', padding: '24px', opacity: 0.5 }}>
+                    <td colSpan={7} style={{ textAlign: 'center', padding: '24px', opacity: 0.5 }}>
                       No asset or expense transactions logged matching selected filters.
                     </td>
                   </tr>

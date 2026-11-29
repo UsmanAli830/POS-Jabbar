@@ -38,8 +38,8 @@ const ReturnsAndDamages: React.FC = () => {
   const fetchMasterData = async () => {
     try {
       const [mdRes, venRes] = await Promise.all([
-        fetch('http://localhost:3000/api/master-data'),
-        fetch('http://localhost:3000/api/vendors')
+        fetch('/api/master-data'),
+        fetch('/api/vendors')
       ]);
       if (mdRes.ok) {
         const md = await mdRes.json();
@@ -53,7 +53,7 @@ const ReturnsAndDamages: React.FC = () => {
 
   const fetchDamagedStock = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/wastage');
+      const res = await fetch('/api/wastage');
       if (res.ok) setDamagedItems(await res.json());
     } catch (e) {
       console.error(e);
@@ -61,15 +61,15 @@ const ReturnsAndDamages: React.FC = () => {
   };
 
   const handleCustomerReturn = async () => {
-    if (!crProduct || !crQuantity || !crLocation) return;
+    if (!crProduct || !crQuantity) return;
     setCrLoading(true);
     try {
-      const res = await fetch('http://localhost:3000/api/returns', {
+      const res = await fetch('/api/returns', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           productId: crProduct,
-          locationId: crLocation,
+          locationId: crLocation || undefined,
           quantity: parseFloat(crQuantity),
           condition: crCondition,
           refundAmount: parseFloat(crRefund || '0')
@@ -97,15 +97,15 @@ const ReturnsAndDamages: React.FC = () => {
 
   const handleQuarantine = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!qProduct || !qLocation || !qQuantity) return;
+    if (!qProduct || !qQuantity) return;
     setQLoading(true);
     try {
-      const res = await fetch('http://localhost:3000/api/wastage/quarantine', {
+      const res = await fetch('/api/wastage/quarantine', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           productId: qProduct,
-          locationId: qLocation,
+          locationId: qLocation || undefined,
           vendorId: qVendor || null,
           quantity: parseFloat(qQuantity),
           description: qDescription
@@ -141,7 +141,7 @@ const ReturnsAndDamages: React.FC = () => {
     const { id, status } = resolveModal;
     
     try {
-      const res = await fetch(`http://localhost:3000/api/wastage/resolve/${id}`, {
+      const res = await fetch(`/api/wastage/resolve/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
@@ -168,7 +168,7 @@ const ReturnsAndDamages: React.FC = () => {
     if (!window.confirm("Are you sure you want to revert this item back to Quarantined? This will reverse all associated financial ledger entries.")) return;
     
     try {
-      const res = await fetch(`http://localhost:3000/api/wastage/revert/${id}`, {
+      const res = await fetch(`/api/wastage/revert/${id}`, {
         method: 'PUT'
       });
 
@@ -213,9 +213,9 @@ const ReturnsAndDamages: React.FC = () => {
             <div className="desktop-section-title">Process Customer Return</div>
             
             <div className="form-group" style={{ marginBottom: '16px' }}>
-              <label className="form-label">Location (Where is it returned to?)</label>
+              <label className="form-label">Location (optional)</label>
               <select className="form-select" value={crLocation} onChange={e => setCrLocation(e.target.value)}>
-                <option value="">Select Location</option>
+                <option value="">Main shop</option>
                 {locations.map(loc => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
               </select>
             </div>
@@ -257,7 +257,7 @@ const ReturnsAndDamages: React.FC = () => {
               className="btn btn-primary" 
               style={{ width: '100%', padding: '12px' }}
               onClick={handleCustomerReturn}
-              disabled={crLoading || !crProduct || !crQuantity || !crLocation}
+              disabled={crLoading || !crProduct || !crQuantity}
             >
               {crLoading ? 'Processing...' : 'Complete Return & Refund'}
             </button>
@@ -281,8 +281,8 @@ const ReturnsAndDamages: React.FC = () => {
 
                 <div className="form-group" style={{ marginBottom: '16px' }}>
                   <label className="form-label">Location</label>
-                  <select required className="form-select" value={qLocation} onChange={e => setQLocation(e.target.value)}>
-                    <option value="">-- Select Location --</option>
+                  <select className="form-select" value={qLocation} onChange={e => setQLocation(e.target.value)}>
+                    <option value="">Main shop (optional)</option>
                     {locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
                   </select>
                 </div>

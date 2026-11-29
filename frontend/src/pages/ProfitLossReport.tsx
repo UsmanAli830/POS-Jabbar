@@ -51,8 +51,8 @@ const ProfitLossReport: React.FC = () => {
   const fetchOptions = async () => {
     try {
       const [cRes, vRes] = await Promise.all([
-        fetch('http://localhost:3000/api/reports/customers'),
-        fetch('http://localhost:3000/api/reports/vendors')
+        fetch('/api/reports/customers'),
+        fetch('/api/reports/vendors')
       ]);
       if (cRes.ok) setCustomers(await cRes.json());
       if (vRes.ok) setVendors(await vRes.json());
@@ -73,7 +73,7 @@ const ProfitLossReport: React.FC = () => {
       if (selectedCustomer) params.append('customerId', selectedCustomer);
       if (selectedVendor) params.append('vendorId', selectedVendor);
 
-      const res = await fetch(`http://localhost:3000/api/reports/profit-loss?${params.toString()}`);
+      const res = await fetch(`/api/reports/profit-loss?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setReportData(data);

@@ -38,7 +38,7 @@ const BarcodeStudio: React.FC = () => {
 
   const fetchMasterData = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/master-data');
+      const res = await fetch('/api/master-data');
       if (res.ok) {
         const data = await res.json();
         setCategories(data.categories);
@@ -59,7 +59,7 @@ const BarcodeStudio: React.FC = () => {
     
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:3000/api/products/bulk-generate', {
+      const res = await fetch('/api/products/bulk-generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(genData)

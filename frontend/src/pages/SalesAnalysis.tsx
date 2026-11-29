@@ -55,7 +55,7 @@ const SalesAnalysis: React.FC = () => {
         startDate,
         endDate
       });
-      const res = await fetch(`http://localhost:3000/api/analytics/sales-deep?${params.toString()}`);
+      const res = await fetch(`/api/analytics/sales-deep?${params.toString()}`);
       if (!res.ok) {
         throw new Error('Failed to fetch Deep Sales Analysis data');
       }

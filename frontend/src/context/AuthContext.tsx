@@ -127,9 +127,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const isSuperAdmin = Boolean(
-    user && (user.role === 'SUPER_ADMIN' || user.username === 'superadmin' || user.username === 'admin')
-  );
+  // Decided by role only (same rule as the server). A store admin whose
+  // username happens to be "admin" is a normal store admin, not Super Admin.
+  const isSuperAdmin = Boolean(user && user.role === 'SUPER_ADMIN');
 
   const isCompanyAdmin = Boolean(
     user && (user.role === 'ADMIN' || user.isAdmin === true)

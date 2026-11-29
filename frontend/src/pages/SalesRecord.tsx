@@ -73,7 +73,7 @@ const SalesRecord: React.FC = () => {
   const fetchSales = async () => {
     try {
       setLoading(true);
-      const res = await fetch('http://localhost:3000/api/sales');
+      const res = await fetch('/api/sales');
       if (res.ok) {
         const data = await res.json();
         setSales(data);

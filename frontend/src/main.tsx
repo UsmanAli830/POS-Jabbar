@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-import './index.css'
+import './styles.css'
 import App from './App.tsx'
 
 // Global Fetch Interceptor to ensure Authorization header is always attached for tenant isolation
@@ -10,7 +10,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const token = localStorage.getItem('pos_token');
   const urlStr = typeof input === 'string' ? input : (input instanceof Request ? input.url : input.toString());
   
-  if (token && (urlStr.startsWith('/api') || urlStr.includes(':3000/api'))) {
+  if (token && urlStr.startsWith('/api')) {
     init = init || {};
     const headers = new Headers(init.headers || {});
     if (!headers.has('Authorization')) {

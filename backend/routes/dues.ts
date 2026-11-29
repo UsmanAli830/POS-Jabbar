@@ -1,8 +1,18 @@
 import { Router } from 'express';
 import prisma from '../db';
 import { getTenantFilter, getTenantCompanyId } from '../middleware/auth';
+import { receiveCustomerPayment, payVendor } from '../services/payments';
+import { SaleError } from '../services/sales';
 
 const router = Router();
+
+function sendError(res: any, error: any, fallback: string) {
+  if (error instanceof SaleError || (error?.status && error.status < 500)) {
+    return res.status(error.status || 400).json({ error: error.message });
+  }
+  console.error(`[dues] ${fallback}:`, error);
+  return res.status(500).json({ error: fallback });
+}
 
 // Helper to calculate Customer Live Balance
 async function getCustomerLiveBalance(customerId: number) {
@@ -54,8 +64,8 @@ async function getVendorLiveBalance(vendorId: number) {
 router.get('/customer/:id/history', async (req, res) => {
   try {
     const customerId = Number(req.params.id);
-    const customer = await prisma.customerRec.findUnique({
-      where: { id: customerId },
+    const customer = await prisma.customerRec.findFirst({
+      where: { id: customerId, ...getTenantFilter(req) },
       include: { finHead: true }
     });
 
@@ -107,73 +117,10 @@ router.get('/customer/:id/history', async (req, res) => {
 // POST /api/dues/customer/payment
 router.post('/customer/payment', async (req, res) => {
   try {
-    const { customerId, amount, paymentMethod, finHeadId, remarks, paymentDate } = req.body;
-
-    if (!customerId || !amount || Number(amount) <= 0) {
-      return res.status(400).json({ error: 'Customer and valid payment amount are required.' });
-    }
-
-    const customer = await prisma.customerRec.findUnique({
-      where: { id: Number(customerId) },
-      include: { finHead: true }
-    });
-
-    if (!customer) return res.status(404).json({ error: 'Customer not found' });
-
-    // Find or create customer FinHead
-    let custFinHead = customer.finHead;
-    if (!custFinHead) {
-      custFinHead = await prisma.finHead.create({
-        data: {
-          name: `Customer: ${customer.custName}`,
-          customerRecId: customer.id
-        }
-      });
-    }
-
-    // Destination FinHead (Cash in Till / Bank)
-    let destFinHeadId = finHeadId ? Number(finHeadId) : null;
-    if (!destFinHeadId) {
-      const cashHead = await prisma.finHead.findFirst({ where: { name: 'Cash in Till' } });
-      destFinHeadId = cashHead?.id || custFinHead.id;
-    }
-
-    const paymentAmount = Number(amount);
-    const note = remarks || `Payment Received from Customer (${paymentMethod || 'Cash'})`;
-
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. Create CashFlowMAIN record
-      const effectiveDate = paymentDate ? new Date(paymentDate) : new Date();
-      const main = await tx.cashFlowMAIN.create({
-        data: {
-          date: effectiveDate,
-          description: note,
-          companyId: getTenantCompanyId(req) || undefined,
-          details: {
-            create: [
-              // Entry 1: Credit Customer AR (reduces debt)
-              { finHeadId: custFinHead!.id, amount: paymentAmount, transactionType: 'CR' },
-              // Entry 2: Debit Cash / Bank (increases cash balance)
-              { finHeadId: destFinHeadId!, amount: paymentAmount, transactionType: 'DR' }
-            ]
-          }
-        },
-        include: { details: true }
-      });
-
-      return main;
-    });
-
-    const newLiveBalance = await getCustomerLiveBalance(customer.id);
-
-    res.status(201).json({
-      message: 'Payment received successfully',
-      cashFlowMain: result,
-      newLiveBalance
-    });
+    const result = await receiveCustomerPayment({ companyId: getTenantCompanyId(req) }, req.body);
+    res.status(201).json({ message: 'Payment received successfully', ...result, newLiveBalance: await getCustomerLiveBalance(result.customerId) });
   } catch (error: any) {
-    console.error('Customer payment error:', error);
-    res.status(500).json({ error: 'Failed to process customer payment' });
+    sendError(res, error, 'Failed to process customer payment');
   }
 });
 
@@ -185,8 +132,8 @@ router.post('/customer/payment', async (req, res) => {
 router.get('/vendor/:id/history', async (req, res) => {
   try {
     const vendorId = Number(req.params.id);
-    const vendor = await prisma.sellerRec.findUnique({
-      where: { id: vendorId },
+    const vendor = await prisma.sellerRec.findFirst({
+      where: { id: vendorId, ...getTenantFilter(req) },
       include: { finHead: true }
     });
 
@@ -238,70 +185,10 @@ router.get('/vendor/:id/history', async (req, res) => {
 // POST /api/dues/vendor/payment
 router.post('/vendor/payment', async (req, res) => {
   try {
-    const { vendorId, amount, paymentMethod, finHeadId, remarks, paymentDate } = req.body;
-
-    if (!vendorId || !amount || Number(amount) <= 0) {
-      return res.status(400).json({ error: 'Vendor and valid payment amount are required.' });
-    }
-
-    const vendor = await prisma.sellerRec.findUnique({
-      where: { id: Number(vendorId) },
-      include: { finHead: true }
-    });
-
-    if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
-
-    let vendorFinHead = vendor.finHead;
-    if (!vendorFinHead) {
-      vendorFinHead = await prisma.finHead.create({
-        data: {
-          name: `Vendor: ${vendor.companyName}`,
-          sellerRecId: vendor.id
-        }
-      });
-    }
-
-    let sourceFinHeadId = finHeadId ? Number(finHeadId) : null;
-    if (!sourceFinHeadId) {
-      const cashHead = await prisma.finHead.findFirst({ where: { name: 'Cash in Till' } });
-      sourceFinHeadId = cashHead?.id || vendorFinHead.id;
-    }
-
-    const paymentAmount = Number(amount);
-    const note = remarks || `Payment Made to Vendor (${paymentMethod || 'Cash'})`;
-
-    const result = await prisma.$transaction(async (tx) => {
-      const effectiveDate = paymentDate ? new Date(paymentDate) : new Date();
-      const main = await tx.cashFlowMAIN.create({
-        data: {
-          date: effectiveDate,
-          description: note,
-          companyId: getTenantCompanyId(req) || undefined,
-          details: {
-            create: [
-              // Entry 1: Debit Vendor AP (reduces payable liability)
-              { finHeadId: vendorFinHead!.id, amount: paymentAmount, transactionType: 'DR' },
-              // Entry 2: Credit Cash / Bank (reduces cash balance)
-              { finHeadId: sourceFinHeadId!, amount: paymentAmount, transactionType: 'CR' }
-            ]
-          }
-        },
-        include: { details: true }
-      });
-
-      return main;
-    });
-
-    const newLiveBalance = await getVendorLiveBalance(vendor.id);
-
-    res.status(201).json({
-      message: 'Vendor payment processed successfully',
-      cashFlowMain: result,
-      newLiveBalance
-    });
+    const result = await payVendor({ companyId: getTenantCompanyId(req) }, req.body);
+    res.status(201).json({ message: 'Vendor payment processed successfully', ...result, newLiveBalance: await getVendorLiveBalance(result.vendorId) });
   } catch (error: any) {
-    console.error('Vendor payment error:', error);
-    res.status(500).json({ error: 'Failed to process vendor payment' });
+    sendError(res, error, 'Failed to process vendor payment');
   }
 });
 

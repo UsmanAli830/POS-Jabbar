@@ -62,7 +62,7 @@ router.get('/modules', authenticate, (req, res) => {
 // GET /api/permissions/employees - List all employees for permission control (Admin only)
 router.get('/employees', authenticate, requireAdmin, async (req: AuthenticatedRequest, res) => {
   try {
-    const isSuper = req.user?.role === 'SUPER_ADMIN' || req.user?.username === 'superadmin' || req.user?.username === 'admin';
+    const isSuper = req.user?.role === 'SUPER_ADMIN';
     const where: any = {};
     if (!isSuper) {
       where.role = { not: 'SUPER_ADMIN' };
@@ -116,8 +116,8 @@ router.get('/employee/:employeeId', authenticate, requireAdmin, async (req: Auth
       return res.status(404).json({ error: 'Employee not found' });
     }
 
-    const isRequesterSuper = req.user?.role === 'SUPER_ADMIN' || req.user?.username === 'admin' || req.user?.username === 'superadmin';
-    const isTargetSuper = employee.role === 'SUPER_ADMIN' || employee.username === 'admin' || employee.username === 'superadmin';
+    const isRequesterSuper = req.user?.role === 'SUPER_ADMIN';
+    const isTargetSuper = employee.role === 'SUPER_ADMIN';
 
     if (isTargetSuper && !isRequesterSuper) {
       return res.status(404).json({ error: 'Employee not found' });
@@ -162,8 +162,8 @@ router.put('/employee/:employeeId', authenticate, requireAdmin, async (req: Auth
       return res.status(404).json({ error: 'Employee not found' });
     }
 
-    const isRequesterSuper = req.user?.role === 'SUPER_ADMIN' || req.user?.username === 'admin' || req.user?.username === 'superadmin';
-    const isTargetSuper = employee.role === 'SUPER_ADMIN' || employee.username === 'admin' || employee.username === 'superadmin';
+    const isRequesterSuper = req.user?.role === 'SUPER_ADMIN';
+    const isTargetSuper = employee.role === 'SUPER_ADMIN';
 
     if (isTargetSuper && !isRequesterSuper) {
       return res.status(403).json({ error: 'Cannot modify Super Administrator permissions.' });
@@ -235,7 +235,7 @@ router.get('/my-permissions', authenticate, async (req: AuthenticatedRequest, re
       return res.status(404).json({ error: 'Employee not found' });
     }
 
-    const isAdmin = employee.isAdmin || employee.username === 'admin';
+    const isAdmin = employee.isAdmin || employee.role === 'ADMIN';
     const allowed = isAdmin 
       ? STANDARD_MODULES.map(m => m.key) 
       : employee.permissions.filter(p => p.isAllowed).map(p => p.pageRoute);

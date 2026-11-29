@@ -55,6 +55,24 @@ echo.
 :skip_firstrun
 
 :: --------------------------------------------------------------------
+:: 1c) Update the database to this version (backup first, never deletes
+::     data). Safe to run every time - also used when upgrading.
+:: --------------------------------------------------------------------
+if not exist "%~dp0backend\scripts\upgrade-db.js" goto :skip_upgrade
+echo  Checking the database...
+taskkill /f /fi "WINDOWTITLE eq POS Server*" >nul 2>&1
+node "%~dp0backend\scripts\upgrade-db.js"
+if errorlevel 1 (
+    echo.
+    echo  [ERROR] The database could not be updated. See the message above.
+    echo          Your data was NOT changed. Please contact your software supplier.
+    pause
+    exit /b 1
+)
+echo.
+:skip_upgrade
+
+:: --------------------------------------------------------------------
 :: 2) Create a Desktop shortcut for everyday launching
 :: --------------------------------------------------------------------
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\POS Jabbar.lnk'); $s.TargetPath='%~dp0Start_POS_Production.bat'; $s.WorkingDirectory='%~dp0'; $s.IconLocation='%SystemRoot%\System32\shell32.dll,13'; $s.Save()" >nul 2>nul

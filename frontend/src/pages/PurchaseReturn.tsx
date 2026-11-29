@@ -40,7 +40,7 @@ function calculateLineNetDebit(item: { qty: number; price: number; discPercent: 
 
 const PurchaseReturn: React.FC = () => {
   const { user, hasPermission } = useAuth();
-  const canEditBills = Boolean(user?.isAdmin || user?.role === 'ADMIN' || user?.username === 'admin' || hasPermission('purchase-return:edit') || hasPermission('allow-bill-editing'));
+  const canEditBills = Boolean(user?.isAdmin || user?.role === 'ADMIN' || hasPermission('purchase-return:edit') || hasPermission('allow-bill-editing'));
   const { settings } = useSettings();
   const [purchaseSearchQuery, setPurchaseSearchQuery] = useState('');
   const [selectedPurchase, setSelectedPurchase] = useState<any>(null);
@@ -71,7 +71,7 @@ const PurchaseReturn: React.FC = () => {
 
   const fetchVendors = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/vendors');
+      const res = await fetch('/api/vendors');
       if (res.ok) setVendors(await res.json());
     } catch (e) {
       console.error(e);
@@ -80,7 +80,7 @@ const PurchaseReturn: React.FC = () => {
 
   const fetchVendorBalance = async (id: number) => {
     try {
-      const res = await fetch(`http://localhost:3000/api/vendors/${id}/balance`);
+      const res = await fetch(`/api/vendors/${id}/balance`);
       if (res.ok) {
         const data = await res.json();
         setVendorBalance(data.balance);
@@ -137,7 +137,7 @@ const PurchaseReturn: React.FC = () => {
   const handleLoadPurchase = async () => {
     if (!purchaseSearchQuery) return;
     try {
-      const res = await fetch(`http://localhost:3000/api/purchases/${purchaseSearchQuery}`);
+      const res = await fetch(`/api/purchases/${purchaseSearchQuery}`);
       if (res.ok) {
         const data = await res.json();
         setSelectedPurchase(data);
@@ -196,7 +196,7 @@ const PurchaseReturn: React.FC = () => {
         }))
       };
 
-      const res = await fetch('http://localhost:3000/api/returns/purchases', {
+      const res = await fetch('/api/returns/purchases', {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
@@ -221,8 +221,8 @@ const PurchaseReturn: React.FC = () => {
             receiptFooter: settings?.receiptFooter || `Thank you for your business! — ${user?.companyName || 'Store ERP'}`,
             date: returnDate,
             vendorName: vendorObj?.companyName || 'Vendor',
-            originalInvoiceNo: selectedPurchase?.id ? `PO-${selectedPurchase.id}` : undefined,
-            refundAmount: totalRefundAmount,
+            originalInvoiceNo: selectedPurchase ? (selectedPurchase.invoiceNumber || `PO-${selectedPurchase.id}`) : undefined,
+            refundAmount: s.totalRefund ?? totalRefundAmount,
             cashReceivedFromVendor: s.cashReceived || cashReceivedFromVendor,
             balanceAdjusted: s.balanceAdjustment || (totalRefundAmount - cashReceivedFromVendor),
             additionalCashPaid: s.additionalCashPaid || additionalCashPaid,
@@ -234,7 +234,7 @@ const PurchaseReturn: React.FC = () => {
               price: item.price,
               discPercent: item.discPercent,
               cashDiscount: item.cashDiscount,
-              netAmount: calculateLineNetDebit(item)
+              netAmount: data.details?.[idx]?.netAmount ?? calculateLineNetDebit(item)
             }))
           }
         });

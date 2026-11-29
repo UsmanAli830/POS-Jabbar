@@ -83,6 +83,24 @@ app.use((req, res, next) => {
   return authenticate(req, res, next);
 });
 
+// SUPER ADMIN SCOPE
+// The Super Admin (software supplier) only creates stores and grants them
+// access/licences. It belongs to no store, so anything it created elsewhere
+// (products, customers, sales...) was saved with no store and was invisible to
+// the store's own users. Block every store-data API for the Super Admin.
+const SUPER_ADMIN_API_PREFIXES = ['/api/super-admin', '/api/auth', '/api/license', '/api/health', '/api/backup'];
+app.use((req, res, next) => {
+  const p = req.path || '';
+  if (!p.startsWith('/api')) return next();
+  const user = (req as any).user;
+  if (user?.role !== 'SUPER_ADMIN') return next();
+  if (SUPER_ADMIN_API_PREFIXES.some(prefix => p === prefix || p.startsWith(prefix + '/'))) return next();
+  return res.status(403).json({
+    error: 'SUPER_ADMIN_SCOPE',
+    message: 'The Super Admin account only manages stores and licences. Log in with the store\'s admin account to enter store data.'
+  });
+});
+
 // Routes
 app.use('/api/super-admin', superAdminRouter);
 app.use('/api/license', licenseRouter);
@@ -122,8 +140,9 @@ app.get('/api/health', (req, res) => {
 app.get('/api/master-data', async (req, res) => {
   try {
     const tenantFilter = getTenantFilter(req);
-    const [brands, pCats, newSubCats, locations, companies, cities, customerTypes, supplierTypes, mainGroups, subGroup01s, subGroup02s, pTypes, weightUnits, activeTypes, zones, areaRecords, routes, loadTypes, vanRecs, employees] = await Promise.all([
+    const [brands, colors, pCats, newSubCats, locations, companies, cities, customerTypes, supplierTypes, mainGroups, subGroup01s, subGroup02s, pTypes, weightUnits, activeTypes, zones, areaRecords, routes, loadTypes, vanRecs, employees] = await Promise.all([
       prisma.brand.findMany({ where: tenantFilter, orderBy: { name: 'asc' } }),
+      prisma.color.findMany({ where: tenantFilter, orderBy: { name: 'asc' } }),
       prisma.pCat.findMany({ where: tenantFilter }),
       prisma.subCat.findMany({ where: tenantFilter }),
       prisma.location.findMany({ where: tenantFilter }),
@@ -161,6 +180,7 @@ app.get('/api/master-data', async (req, res) => {
     res.json({
       categories,
       brands,
+      colors,
       companies,
       locations,
       cities,

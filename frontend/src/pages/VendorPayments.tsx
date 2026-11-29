@@ -23,7 +23,7 @@ const VendorPayments: React.FC = () => {
 
   const fetchVendors = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/vendors');
+      const res = await fetch('/api/vendors');
       if (res.ok) setVendors(await res.json());
     } catch (e) {
       console.error(e);
@@ -33,7 +33,7 @@ const VendorPayments: React.FC = () => {
   const fetchBalance = async (id: number) => {
     try {
       // Re-using the finance API we built for balances (if not specific to vendor by ID, we can fetch all and find)
-      const res = await fetch('http://localhost:3000/api/finance/balances/vendors');
+      const res = await fetch('/api/finance/balances/vendors');
       if (res.ok) {
         const data = await res.json();
         const v = data.find((x: any) => x.id === id);
@@ -53,7 +53,7 @@ const VendorPayments: React.FC = () => {
     }
 
     try {
-      const res = await fetch('http://localhost:3000/api/payments/pay', {
+      const res = await fetch('/api/payments/pay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

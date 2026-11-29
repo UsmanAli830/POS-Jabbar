@@ -117,7 +117,7 @@ const ProductsRecord: React.FC = () => {
 
   const fetchFormulas = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/formulas');
+      const res = await fetch('/api/formulas');
       if (res.ok) setFormulas(await res.json());
     } catch (e) {
       console.error(e);
@@ -126,7 +126,7 @@ const ProductsRecord: React.FC = () => {
 
   const fetchMasterData = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/master-data');
+      const res = await fetch('/api/master-data');
       if (res.ok) {
         const data = await res.json();
         setPCats(data.pCats || []);
@@ -143,7 +143,7 @@ const ProductsRecord: React.FC = () => {
 
   const fetchProducts = async () => {
     try {
-      const res = await fetch(`http://localhost:3000/api/products?t=${Date.now()}`);
+      const res = await fetch(`/api/products?t=${Date.now()}`);
       if (res.ok) {
         setProducts(await res.json());
       }
@@ -154,7 +154,7 @@ const ProductsRecord: React.FC = () => {
 
   const fetchNextProductCode = async () => {
     try {
-      const res = await fetch('http://localhost:3000/api/products/next-code');
+      const res = await fetch('/api/products/next-code');
       if (res.ok) {
         const data = await res.json();
         return data.nextCode || '1';
@@ -204,7 +204,7 @@ const ProductsRecord: React.FC = () => {
         formulaId: formData.formulaId ? parseInt(formData.formulaId as string) : null
       };
 
-      const url = editingId ? `http://localhost:3000/api/products/${editingId}` : 'http://localhost:3000/api/products';
+      const url = editingId ? `/api/products/${editingId}` : '/api/products';
       const method = editingId ? 'PUT' : 'POST';
 
       const res = await fetch(url, {
@@ -235,7 +235,7 @@ const ProductsRecord: React.FC = () => {
   const handleCreateMaster = async () => {
     if (!modalValue || !modalType) return;
     try {
-      const res = await fetch('http://localhost:3000/api/master-data-post', {
+      const res = await fetch('/api/master-data-post', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: modalType, name: modalValue })
@@ -303,7 +303,7 @@ const ProductsRecord: React.FC = () => {
       }
 
       try {
-        const res = await fetch('http://localhost:3000/api/products/bulk-upload', {
+        const res = await fetch('/api/products/bulk-upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ products: productsToUpload })
@@ -331,7 +331,7 @@ const ProductsRecord: React.FC = () => {
     { headerCheckboxSelection: true, checkboxSelection: true, width: 45, pinned: 'left' },
     { field: 'productCode', headerName: 'Product Code', width: 120 },
     { field: 'barCode', headerName: 'Barcode', width: 140 },
-    { field: 'productName', headerName: 'Product Name', width: 220, flex: 1 },
+    { field: 'productName', headerName: 'Product Name', width: 220, minWidth: 180 },
     { field: 'currentStock', headerName: 'Stock Qty', width: 100, cellStyle: { textAlign: 'right' } },
     { field: 'minLevel', headerName: 'Min Level', width: 95, cellStyle: { textAlign: 'right' } },
     { 
@@ -400,7 +400,7 @@ const ProductsRecord: React.FC = () => {
     if (!window.confirm(`Are you sure you want to delete ${selectedRowIds.length} products?`)) return;
 
     try {
-      const res = await fetch('http://localhost:3000/api/products/bulk', {
+      const res = await fetch('/api/products/bulk', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: selectedRowIds })

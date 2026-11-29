@@ -129,7 +129,7 @@ export async function checkLicense(req: Request, res: Response, next: NextFuncti
   }
 
   // 3. Super Admin bypass: Tier 1 Super Admin is never blocked by company expiry
-  if (userRole === 'SUPER_ADMIN' || username === 'admin' || username === 'superadmin') {
+  if (userRole === 'SUPER_ADMIN') {
     return next();
   }
 

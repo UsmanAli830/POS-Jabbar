@@ -47,7 +47,7 @@ const BalanceSheet: React.FC = () => {
   const fetchBalanceSheet = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`http://localhost:3000/api/reports/balance-sheet?asOfDate=${asOfDate}`);
+      const res = await fetch(`/api/reports/balance-sheet?asOfDate=${asOfDate}`);
       if (res.ok) {
         const json = await res.json();
         setData(json);
